@@ -57,7 +57,7 @@ export default function MarketingLanding() {
             <a href="#cara-kerja">Cara kerja</a>
             <a href="#tentang">Tentang</a>
           </div>
-          <a className="marketing-login" href="/dashboard">
+          <a className="marketing-login" href="/pos">
             Masuk <i className="ph-bold ph-arrow-up-right" aria-hidden="true" />
           </a>
         </nav>

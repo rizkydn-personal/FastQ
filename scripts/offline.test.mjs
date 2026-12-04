@@ -58,6 +58,7 @@ function loadPosRuntime(context) {
 }
 async function createClearRuntime(savedState, { online = false, fetchImpl } = {}) {
   const operations = [];
+  const stateChanges = [];
   const storedValues = new Map();
   let uuid = 0;
   const context = {
@@ -91,7 +92,13 @@ async function createClearRuntime(savedState, { online = false, fetchImpl } = {}
     roleEventTypes,
   };
   loadPosRuntime(context);
-  return { runtime: await context.createPosRuntime(), operations };
+  return {
+    runtime: await context.createPosRuntime({
+      onChange: (snapshot) => stateChanges.push(snapshot),
+    }),
+    operations,
+    stateChanges,
+  };
 }
 function pendingClearState(syncOutbox = []) {
   return {
@@ -229,8 +236,12 @@ test('transaction export is restricted to Admin accounts', async () => {
   );
   assert.deepEqual(operations, []);
 });
-test('users load and cache their server-authorized outlets for switching', async () => {
+test('authorized outlet refresh replaces stale cache and publishes the current list', async () => {
   const savedState = {
+    outlets: [
+      { id: 'outlet-main', name: 'Old name' },
+      { id: 'outlet-revoked', name: 'No longer accessible' },
+    ],
     settings: {
       serverSession: {
         user: {
@@ -241,14 +252,14 @@ test('users load and cache their server-authorized outlets for switching', async
       },
     },
   };
-  const { runtime, operations } = await createClearRuntime(savedState, {
+  const { runtime, operations, stateChanges } = await createClearRuntime(savedState, {
     online: true,
     fetchImpl: async () => ({
       ok: true,
       json: async () => ({
         outlets: [
-          { id: '00000000-0000-4000-8000-000000000002', name: 'Toko Utama' },
-          { id: '00000000-0000-4000-8000-000000000003', name: 'Cabang' },
+          { id: 'outlet-main', name: 'Toko Utama' },
+          { id: 'outlet-branch', name: 'Cabang' },
         ],
       }),
     }),
@@ -257,8 +268,142 @@ test('users load and cache their server-authorized outlets for switching', async
   const outlets = await runtime.getAccessibleOutlets();
 
   assert.equal(operations[0], '/api/auth/outlets');
-  assert.equal(outlets.length, 2);
-  assert.equal(runtime.getStateSnapshot().outlets[1].name, 'Cabang');
+  assert.deepEqual(
+    Array.from(outlets, (outlet) => [outlet.id, outlet.name]),
+    [
+      ['outlet-main', 'Toko Utama'],
+      ['outlet-branch', 'Cabang'],
+    ],
+  );
+  assert.deepEqual(
+    Array.from(runtime.getStateSnapshot().outlets, (outlet) => [outlet.id, outlet.name]),
+    [
+      ['outlet-main', 'Toko Utama'],
+      ['outlet-branch', 'Cabang'],
+    ],
+  );
+  assert.equal(stateChanges.at(-1).outlets.length, 2);
+  assert.equal(stateChanges.at(-1).outlets[0].name, 'Toko Utama');
+});
+test('Owner outlet refresh updates the shared outlet cache', async () => {
+  const savedState = {
+    outlets: [{ id: 'outlet-old', name: 'Outlet lama' }],
+    settings: {
+      serverSession: {
+        user: { id: 'owner-a', role: 'Pemilik', outletId: 'outlet-main' },
+      },
+    },
+  };
+  const { runtime, operations, stateChanges } = await createClearRuntime(savedState, {
+    online: true,
+    fetchImpl: async () => ({
+      ok: true,
+      json: async () => ({
+        stores: [
+          { id: 'outlet-main', name: 'Toko Utama' },
+          { id: 'outlet-branch', name: 'Cabang' },
+        ],
+      }),
+    }),
+  });
+
+  const outlets = await runtime.getOwnedOutlets();
+
+  assert.equal(operations[0], '/api/auth/stores');
+  assert.deepEqual(
+    Array.from(outlets, (outlet) => [outlet.id, outlet.name]),
+    [
+      ['outlet-main', 'Toko Utama'],
+      ['outlet-branch', 'Cabang'],
+    ],
+  );
+  assert.deepEqual(
+    Array.from(runtime.getStateSnapshot().outlets, (outlet) => [outlet.id, outlet.name]),
+    [
+      ['outlet-main', 'Toko Utama'],
+      ['outlet-branch', 'Cabang'],
+    ],
+  );
+  assert.equal(stateChanges.at(-1).outlets.length, 2);
+});
+test('created Owner outlet is added to the shared outlet cache', async () => {
+  const savedState = {
+    settings: {
+      serverSession: {
+        user: { id: 'owner-a', role: 'Pemilik', outletId: 'outlet-main' },
+      },
+    },
+  };
+  const { runtime, operations, stateChanges } = await createClearRuntime(savedState, {
+    online: true,
+    fetchImpl: async () => ({
+      ok: true,
+      json: async () => ({
+        store: { id: 'outlet-new', name: 'Outlet baru', address: 'Jakarta' },
+      }),
+    }),
+  });
+
+  await runtime.createOutlet('Outlet baru', 'Jakarta');
+
+  assert.deepEqual(operations, ['/api/auth/stores']);
+  assert.deepEqual(
+    Array.from(runtime.getStateSnapshot().outlets, (outlet) => [outlet.id, outlet.name]),
+    [['outlet-new', 'Outlet baru']],
+  );
+  assert.equal(stateChanges.at(-1).outlets[0].name, 'Outlet baru');
+});
+test('account refresh publishes server users and shares concurrent loads', async () => {
+  const savedState = {
+    users: [{ id: 'stale-user', name: 'Akun lama' }],
+    settings: {
+      serverSession: {
+        user: { id: 'owner-a', role: 'Pemilik', outletId: 'outlet-main' },
+      },
+    },
+  };
+  const serverUsers = [
+    { id: 'owner-a', name: 'Pemilik', role: 'Pemilik', hasTotp: true },
+    { id: 'cashier-a', name: 'Kasir', role: 'Kasir', hasTotp: false },
+  ];
+  let resolveResponse;
+  let requestCount = 0;
+  const { runtime, operations, stateChanges } = await createClearRuntime(savedState, {
+    online: true,
+    fetchImpl: async () => {
+      requestCount += 1;
+      return new Promise((resolve) => {
+        resolveResponse = resolve;
+      });
+    },
+  });
+
+  const firstRefresh = runtime.refreshAccounts();
+  const secondRefresh = runtime.refreshAccounts();
+  await Promise.resolve();
+  resolveResponse({ ok: true, json: async () => ({ users: serverUsers }) });
+  await Promise.all([firstRefresh, secondRefresh]);
+
+  assert.equal(requestCount, 1);
+  assert.equal(operations[0], '/api/auth/users');
+  assert.deepEqual(
+    Array.from(runtime.getStateSnapshot().users, (user) => [user.id, user.name, user.twoFa]),
+    [
+      ['owner-a', 'Pemilik', 'Aktif'],
+      ['cashier-a', 'Kasir', '?'],
+    ],
+  );
+  assert.equal(stateChanges.at(-1).users[1].name, 'Kasir');
+});
+test('management tabs refresh outlet and user data when opened', () => {
+  const navigationStart = posPageSource.indexOf('function navigateTo(page)');
+  const navigationEnd = posPageSource.indexOf('function renderProfilePage(', navigationStart);
+  const navigation = posPageSource.slice(navigationStart, navigationEnd);
+
+  assert.match(navigation, /loadOwnerOutlets\(true\)/);
+  assert.match(navigation, /getAccessibleOutlets\(\)/);
+  assert.match(navigation, /if \(page === 'pengguna'\)[\s\S]*?refreshAccounts\(\)/);
+  assert.doesNotMatch(posPageSource, /if \(isOwner && currentPage === 'outlet'/);
 });
 test('registration dialog stacks above the required login overlay', () => {
   const startupZIndex = Number(
@@ -453,6 +598,23 @@ test('product visual tabs clear inactive styles and expose their active state', 
   assert.match(posPageSource, /button\.classList\.toggle\('bg-white', !active\)/);
   assert.match(posPageSource, /button\.setAttribute\('aria-pressed', String\(active\)\)/);
   assert.match(posPageSource, /focus-visible:ring-2 focus-visible:ring-blue-200/);
+});
+test('cashier product list hides the action header and cells', () => {
+  const renderStart = posPageSource.indexOf('function renderProductsTable()');
+  const renderEnd = posPageSource.indexOf('let stockHistoryProductId', renderStart);
+  const renderProductsTable = posPageSource.slice(renderStart, renderEnd);
+
+  assert.match(posPageSource, /id="produkActionHeader"/);
+  assert.match(renderProductsTable, /canManageProducts \|\| canViewStockHistory/);
+  assert.match(
+    renderProductsTable,
+    /produkActionHeader'\)\s*\?\.classList\.toggle\('hidden', !canViewProductActions\)/,
+  );
+  assert.match(
+    renderProductsTable,
+    /canViewProductActions[\s\S]{0,40}<td[\s\S]*?<\/td>[\s\S]{0,40}:\s*''/,
+  );
+  assert.match(renderProductsTable, /colspan="\$\{canViewProductActions \? 8 : 7\}"/);
 });
 test('product CSV export is restricted to Admin and includes catalog fields', () => {
   assert.match(
@@ -665,7 +827,7 @@ test('refreshing recent sales updates report data without changing older-page cu
   loadPosRuntime(context);
 
   const runtime = await context.createPosRuntime();
-  await runtime.refreshSalesHistory();
+  assert.equal(await runtime.refreshSalesHistory(), true);
 
   assert.equal(requestedPath, '/api/sales?limit=50');
   assert.deepEqual(
@@ -673,6 +835,33 @@ test('refreshing recent sales updates report data without changing older-page cu
     ['new-sale', 'older-sale'],
   );
   assert.deepEqual(runtime.state.settings.salesCursor, olderCursor);
+});
+test('failed sales history loads do not advance report pagination', async () => {
+  const savedState = {
+    settings: {
+      serverSession: {
+        user: { id: 'admin-a', role: 'Admin', outletId: 'outlet-a' },
+      },
+    },
+    activeOutlet: 'outlet-a',
+  };
+  const { runtime, operations } = await createClearRuntime(savedState, {
+    online: true,
+    fetchImpl: async () => {
+      throw new Error('Network unavailable');
+    },
+  });
+
+  assert.equal(await runtime.loadSalesHistory(), false);
+  assert.deepEqual(operations, ['/api/sales?limit=50']);
+
+  const pageStart = posPageSource.indexOf('function changeTransactionPage(delta)');
+  const pageEnd = posPageSource.indexOf('function handleReportTransactionSearch()', pageStart);
+  const changeTransactionPage = posPageSource.slice(pageStart, pageEnd);
+  assert.match(
+    changeTransactionPage,
+    /loadSalesHistory\(\)\.then\(\(loaded\) => \{\s*if \(!loaded\) return;/,
+  );
 });
 test('opening a shift saves its trimmed display name to the local history event', async () => {
   const { runtime } = await createClearRuntime(pendingClearState(), { online: false });

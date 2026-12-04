@@ -169,6 +169,7 @@ export async function createPosRuntime({ onChange = () => {}, onToast = () => {}
     disposed = false,
     status = { label: 'Lokal', state: 'local' };
   if (removedRedundantOutletEvents) storage.queueEncryptedState(state);
+  let accountsRefreshRequest = null;
   const getCurrentRole = () => session?.user?.role || 'Kasir';
   const getCurrentUserName = () => session?.user?.name || 'Kasir';
   const getActiveOutletId = () => state.activeOutlet || session?.user?.outletId;
@@ -2080,7 +2081,7 @@ export async function createPosRuntime({ onChange = () => {}, onToast = () => {}
     };
   }
   async function loadSalesHistory(reset = false, latestOnly = false) {
-    if (salesLoading || !session || !navigator.onLine) return;
+    if (salesLoading || !session || !navigator.onLine) return false;
     if (reset) {
       state.settings.salesCursor = null;
       salesHasMore = false;
@@ -2106,15 +2107,17 @@ export async function createPosRuntime({ onChange = () => {}, onToast = () => {}
       persistState();
       await flushPendingWrites();
       publishStateChange();
+      return true;
     } catch (error) {
-      if (!session) return;
-      if (error.status === 401 && navigator.onLine) return;
+      if (!session) return false;
+      if (error.status === 401 && navigator.onLine) return false;
       updateSyncStatus(
         error.code === 'LOCAL_STORAGE_WRITE_FAILED'
           ? 'Penyimpanan lokal gagal'
           : 'Riwayat transaksi belum diperbarui, data lokal',
         error.code === 'LOCAL_STORAGE_WRITE_FAILED' ? 'error' : 'offline',
       );
+      return false;
     } finally {
       salesLoading = false;
     }
@@ -2310,22 +2313,37 @@ export async function createPosRuntime({ onChange = () => {}, onToast = () => {}
     };
   }
   async function refreshAccounts() {
-    if (!navigator.onLine || !['Pemilik', 'Admin'].includes(getCurrentRole())) return;
-    try {
-      const r = await sendApiRequest('/api/auth/users');
-      state.users = (r.users || []).map((user) => ({
-        ...user,
-        twoFa: user.hasTotp ? 'Aktif' : '?',
-        scope: user.role,
-      }));
-      persistState();
-      await flushPendingWrites();
-    } catch (error) {
-      if (error.code === 'LOCAL_STORAGE_WRITE_FAILED') {
-        updateSyncStatus('Penyimpanan lokal gagal', 'error');
-        return;
+    if (!navigator.onLine || !['Pemilik', 'Admin'].includes(getCurrentRole())) return state.users;
+    if (accountsRefreshRequest) return accountsRefreshRequest;
+    const userId = session?.user?.id;
+    const request = (async () => {
+      try {
+        const r = await sendApiRequest('/api/auth/users');
+        if (session?.user?.id !== userId) return state.users;
+        if (!Array.isArray(r.users))
+          throw new Error('Server tidak mengembalikan daftar pengguna yang valid.');
+        state.users = r.users.map((user) => ({
+          ...user,
+          twoFa: user.hasTotp ? 'Aktif' : '?',
+          scope: user.role,
+        }));
+        persistState();
+        await flushPendingWrites();
+      } catch (error) {
+        if (error.code === 'LOCAL_STORAGE_WRITE_FAILED') {
+          updateSyncStatus('Penyimpanan lokal gagal', 'error');
+          showToast('Data pengguna diterima, tetapi gagal disimpan di perangkat.');
+        } else {
+          showToast(error.message || 'Daftar pengguna belum dapat dimuat.');
+        }
       }
-      if (Number.isInteger(error.status) && error.status < 500) showToast(error.message);
+      return state.users;
+    })();
+    accountsRefreshRequest = request;
+    try {
+      return await request;
+    } finally {
+      if (accountsRefreshRequest === request) accountsRefreshRequest = null;
     }
   }
   async function createUser(input) {
@@ -2387,7 +2405,12 @@ export async function createPosRuntime({ onChange = () => {}, onToast = () => {}
     if (getCurrentRole() !== 'Pemilik')
       throw new Error('Hanya Pemilik yang dapat melihat daftar outlet.');
     const result = await sendApiRequest('/api/auth/stores');
-    return result.stores || [];
+    if (!Array.isArray(result.stores))
+      throw new Error('Server tidak mengembalikan daftar outlet milik Owner.');
+    state.outlets = result.stores.map((outlet) => ({ ...outlet }));
+    persistState();
+    await flushPendingWrites();
+    return state.outlets;
   }
   async function getAccessibleOutlets() {
     if (!session?.user) throw new Error('Sesi login diperlukan untuk memuat daftar outlet.');
@@ -2396,13 +2419,10 @@ export async function createPosRuntime({ onChange = () => {}, onToast = () => {}
     const result = await sendApiRequest('/api/auth/outlets');
     if (!Array.isArray(result.outlets))
       throw new Error('Server tidak mengembalikan daftar outlet yang dapat diakses.');
-    for (const outlet of result.outlets) {
-      const existing = state.outlets.find((item) => item.id === outlet.id);
-      if (existing) Object.assign(existing, outlet);
-      else state.outlets.push(outlet);
-    }
+    state.outlets = result.outlets.map((outlet) => ({ ...outlet }));
     persistState();
-    return result.outlets;
+    await flushPendingWrites();
+    return state.outlets;
   }
   async function createOutlet(name, address = '') {
     if (getCurrentRole() !== 'Pemilik') throw new Error('Hanya Pemilik yang dapat membuat outlet.');
@@ -2415,6 +2435,11 @@ export async function createPosRuntime({ onChange = () => {}, onToast = () => {}
       name: normalizedName,
       address: normalizedAddress,
     });
+    const index = state.outlets.findIndex((outlet) => outlet.id === result.store.id);
+    if (index >= 0) state.outlets[index] = { ...state.outlets[index], ...result.store };
+    else state.outlets.push(result.store);
+    persistState();
+    await flushPendingWrites();
     showToast(`Outlet "${result.store.name}" berhasil dibuat.`);
     return result.store;
   }

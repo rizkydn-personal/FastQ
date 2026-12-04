@@ -29,9 +29,12 @@ export async function applyBulkCatalogEvent({ client, event, scope, actor, isUui
 
   const ids = new Set();
   const skus = new Set();
+  const barcodes = new Set();
   for (const product of products) {
     const sku = typeof product?.sku === 'string' ? product.sku.trim() : '';
     const name = typeof product?.name === 'string' ? product.name.trim() : '';
+    const barcode =
+      typeof product?.barcode === 'string' ? product.barcode.trim() : product?.barcode;
     const unit = product?.unit ?? 'pcs';
     const minStock = Number(product?.minStock ?? 0);
     const stock = Number(product?.stock);
@@ -60,30 +63,34 @@ export async function applyBulkCatalogEvent({ client, event, scope, actor, isUui
       !validQuantity(stock) ||
       stock < 0 ||
       (stockDelta != null && !validQuantity(stockDelta)) ||
-      (product.barcode != null &&
-        (typeof product.barcode !== 'string' || product.barcode.length > 50)) ||
+      (barcode != null && (typeof barcode !== 'string' || barcode.length > 50)) ||
       (product.icon != null && !isProductIcon(product.icon)) ||
       (product.imageId != null && !isUuid(product.imageId)) ||
       (product.variants != null && (!Array.isArray(product.variants) || product.variants.length))
     )
       throw Object.assign(new Error('Data produk impor tidak valid.'), { status: 400 });
     const normalizedSku = sku.toLocaleLowerCase('id-ID');
-    if (ids.has(product.id) || skus.has(normalizedSku))
-      throw Object.assign(new Error('ID atau SKU berulang dalam impor produk.'), {
+    if (ids.has(product.id) || skus.has(normalizedSku) || (barcode && barcodes.has(barcode)))
+      throw Object.assign(new Error('ID, SKU, atau barcode berulang dalam impor produk.'), {
         status: 409,
       });
     ids.add(product.id);
     skus.add(normalizedSku);
+    if (barcode) barcodes.add(barcode);
   }
 
   const identity = await client.query(
     `SELECT id,sku,barcode,outlet_id,metadata FROM products
      WHERE id=ANY($1::uuid[]) OR (outlet_id=$2 AND lower(sku)=ANY($3::text[]))
+       OR (outlet_id=$2 AND deleted_at IS NULL AND barcode=ANY($4::text[]))
      FOR UPDATE`,
     [
       products.map((product) => product.id),
       scope,
       products.map((product) => product.sku.trim().toLocaleLowerCase('id-ID')),
+      products
+        .map((product) => (typeof product.barcode === 'string' ? product.barcode.trim() : ''))
+        .filter(Boolean),
     ],
   );
   const existingById = new Map();
@@ -96,6 +103,14 @@ export async function applyBulkCatalogEvent({ client, event, scope, actor, isUui
     );
     if (incomingBySku && incomingBySku.id !== row.id)
       throw Object.assign(new Error('SKU produk sudah dipakai produk lain.'), { status: 409 });
+    const incomingByBarcode = products.find(
+      (product) =>
+        typeof product.barcode === 'string' &&
+        product.barcode.trim() &&
+        product.barcode.trim() === row.barcode,
+    );
+    if (incomingByBarcode && incomingByBarcode.id !== row.id)
+      throw Object.assign(new Error('Barcode produk sudah dipakai produk lain.'), { status: 409 });
     if (products.some((product) => product.id === row.id)) existingById.set(row.id, row);
   }
   await assertProductImagesBelongToOutlet(
@@ -124,7 +139,7 @@ export async function applyBulkCatalogEvent({ client, event, scope, actor, isUui
     return {
       id: product.id,
       sku: product.sku.trim(),
-      barcode: product.barcode || null,
+      barcode: typeof product.barcode === 'string' ? product.barcode.trim() || null : null,
       name: product.name.trim(),
       category: product.category.trim(),
       unit: product.unit || 'pcs',

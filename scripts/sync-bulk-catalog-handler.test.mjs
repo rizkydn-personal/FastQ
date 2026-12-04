@@ -94,6 +94,67 @@ test('bulk catalog import writes products and stock movements with contiguous SQ
   assert.ok(movements.every((movement) => isUuid(movement.id)));
 });
 
+test('bulk catalog import normalizes barcodes and rejects duplicate assignments', async () => {
+  const incoming = product(newProductId, 'BARCODED', 2);
+  incoming.barcode = ' 0012345678905 ';
+  const { calls, client } = recorder();
+  await applyBulkCatalogEvent({
+    client,
+    scope: outletId,
+    actor: { id: actorId },
+    isUuid,
+    createHash,
+    event: { id: eventId, payload: { products: [incoming] } },
+  });
+  const savedProducts = JSON.parse(
+    calls.find((call) => /INSERT INTO products/.test(call.sql)).values[0],
+  );
+  assert.equal(savedProducts[0].barcode, '0012345678905');
+
+  const duplicateBarcode = product(existingProductId, 'OTHER', 1);
+  duplicateBarcode.barcode = '0012345678905';
+  const duplicateBatch = recorder();
+  await assert.rejects(
+    applyBulkCatalogEvent({
+      client: duplicateBatch.client,
+      scope: outletId,
+      actor: { id: actorId },
+      isUuid,
+      createHash,
+      event: {
+        id: eventId,
+        payload: { products: [incoming, duplicateBarcode] },
+      },
+    }),
+    (error) => error.status === 409,
+  );
+  assert.equal(duplicateBatch.calls.length, 0);
+
+  const barcodeConflict = recorder({
+    identityRows: [
+      {
+        id: existingProductId,
+        sku: 'USED',
+        barcode: '0012345678905',
+        outlet_id: outletId,
+        metadata: {},
+      },
+    ],
+  });
+  await assert.rejects(
+    applyBulkCatalogEvent({
+      client: barcodeConflict.client,
+      scope: outletId,
+      actor: { id: actorId },
+      isUuid,
+      createHash,
+      event: { id: eventId, payload: { products: [incoming] } },
+    }),
+    (error) => error.status === 409,
+  );
+  assert.equal(barcodeConflict.calls.length, 1);
+});
+
 test('bulk catalog import rejects duplicate identities and foreign-outlet products before writes', async () => {
   const duplicate = recorder();
   await assert.rejects(

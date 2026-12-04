@@ -1,3 +1,121 @@
+@font-face {
+  font-family: 'FastQ Inter';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('../../../assets/fonts/inter.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'FastQ Jakarta';
+  font-style: normal;
+  font-weight: 600 800;
+  font-display: swap;
+  src: url('../../../assets/fonts/plus-jakarta-sans.woff2') format('woff2');
+}
+
+.dashboard-shell {
+  background-image:
+    radial-gradient(ellipse at 8% 0%, rgb(219 234 254 / 0.5), transparent 34rem),
+    linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
+  font-family:
+    'FastQ Inter',
+    'Inter',
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif;
+  font-feature-settings: 'cv11', 'ss01';
+  font-optical-sizing: auto;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Restrained glass treatment for dashboard cards only. */
+.dashboard-shell [class*='rounded-2xl'][class*='shadow-sm'] {
+  border-color: rgb(100 116 139 / 0.42) !important;
+  background-color: rgb(255 255 255 / 0.78) !important;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.95),
+    0 10px 28px rgb(15 37 68 / 0.055),
+    0 1px 3px rgb(15 37 68 / 0.04) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(135%);
+  backdrop-filter: blur(14px) saturate(135%);
+}
+
+.dashboard-shell [class*='border-slate-100'],
+.dashboard-shell [class*='border-slate-200'] {
+  border-color: rgb(100 116 139 / 0.32) !important;
+}
+
+.dashboard-shell [class*='border-slate-300'] {
+  border-color: rgb(71 85 105 / 0.42) !important;
+}
+
+.dashboard-shell [class*='divide-slate-100'] > :not([hidden]) ~ :not([hidden]),
+.dashboard-shell [class*='divide-slate-200'] > :not([hidden]) ~ :not([hidden]) {
+  border-color: rgb(100 116 139 / 0.3) !important;
+}
+
+.dashboard-page-shell {
+  overflow-x: clip;
+}
+
+.dashboard-shell h1,
+.dashboard-shell h2,
+.dashboard-shell h3 {
+  font-family: 'FastQ Jakarta', 'Plus Jakarta Sans', 'FastQ Inter', sans-serif;
+  letter-spacing: -0.025em;
+}
+
+.dashboard-chart-stage {
+  isolation: isolate;
+}
+
+.dashboard-chart-stage circle[role='button']:focus-visible {
+  stroke: #0f172a;
+  stroke-width: 2;
+}
+
+.dashboard-chart-tooltip {
+  transform: translate(-50%, calc(-100% - 0.5rem));
+}
+
+.dashboard-chart-tooltip.is-below {
+  transform: translate(-50%, 0.5rem);
+}
+
+.dashboard-chart-stage svg text {
+  user-select: none;
+}
+
+.dashboard-product-layout {
+  grid-template-columns: minmax(0, 1.35fr) minmax(118px, 0.85fr);
+}
+
+.dashboard-product-layout.is-empty {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.dashboard-product-layout.is-empty .dashboard-product-donut-column {
+  border-left: 0;
+  padding-left: 0;
+}
+
+.dashboard-product-layout.is-empty .dashboard-product-donut-column.empty {
+  display: flex;
+}
+
+@media (max-width: 1100px) {
+  .dashboard-product-layout:not(.is-empty) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dashboard-product-layout:not(.is-empty) .dashboard-product-donut-column {
+    display: none;
+  }
+}
+
 .dashboard-preview-enter {
   animation: dashboard-preview-fade 150ms ease-out both;
 }

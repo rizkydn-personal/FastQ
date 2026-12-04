@@ -39,6 +39,18 @@ test('catalog outlet upsert stays in the catalog handler', async () => {
 test('catalog handlers reject malformed product, deletion, and customer payloads before database writes', async () => {
   const cases = [
     { type: 'product.upsert', payload: { id: 'bad' }, expected: 400 },
+    {
+      type: 'product.upsert',
+      payload: {
+        id: '00000000-0000-4000-8000-000000000004',
+        sku: 'SKU-BARCODE',
+        name: 'Produk barcode',
+        barcode: 'x'.repeat(51),
+        price: 100,
+        category: 'Uji',
+      },
+      expected: 400,
+    },
     { type: 'product.delete', payload: {}, expected: 400 },
     { type: 'customer.upsert', payload: { id: customerId, name: '  ' }, expected: 400 },
   ];
@@ -139,6 +151,7 @@ test('product icon and image fields are stored independently', async () => {
       payload: {
         id: '00000000-0000-4000-8000-000000000004',
         sku: 'SKU-VISUAL',
+        barcode: ' 0012345678905 ',
         name: 'Produk visual',
         price: 100,
         stockByOutlet: { [outletId]: 2 },
@@ -148,6 +161,7 @@ test('product icon and image fields are stored independently', async () => {
     },
   });
   const write = calls.find((call) => call.sql.includes('UPDATE products'));
+  assert.equal(write.values[3], '0012345678905');
   const metadata = write.values[10];
   assert.equal(metadata.icon, 'bread');
   assert.equal(metadata.imageId, '00000000-0000-4000-8000-000000000009');

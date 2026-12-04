@@ -30,6 +30,11 @@ const productXlsxSource = await readFile(
   new URL('../app/pos/product-xlsx.js', import.meta.url),
   'utf8',
 );
+const databaseSchemaSource = await readFile(new URL('../db/schema.sql', import.meta.url), 'utf8');
+const productBarcodeMigrationSource = await readFile(
+  new URL('../db/migrations/013_product_barcodes.sql', import.meta.url),
+  'utf8',
+);
 const executableRuntimeSource = runtimeSource
   .replace(/^import[\s\S]*?from ['"][^'"]+['"];\s*/gm, '')
   .replace('export async function createPosRuntime', 'async function createPosRuntime')
@@ -292,6 +297,42 @@ test('product visual tabs clear inactive styles and expose their active state', 
   assert.match(posPageSource, /button\.setAttribute\('aria-pressed', String\(active\)\)/);
   assert.match(posPageSource, /focus-visible:ring-2 focus-visible:ring-blue-200/);
 });
+test('product CSV export is restricted to Admin and includes catalog fields', () => {
+  assert.match(
+    posPageSource,
+    /id="exportProductsButton"[\s\S]{0,100}data-admin-only[\s\S]{0,100}onclick="exportProducts\(\)"/,
+  );
+  assert.match(posPageSource, /function exportProducts\(\)[\s\S]*?role !== 'Admin'/);
+  assert.match(
+    posPageSource,
+    /const headers = \[\s*'SKU',\s*'Barcode',\s*'Nama Produk',\s*'Kategori',\s*'Harga Jual',\s*'Modal',\s*'Stok'/,
+  );
+  assert.match(posPageSource, /const records = products\.map\(\(product\) => \[/);
+});
+test('product form saves an optional barcode and product search can find it', () => {
+  assert.match(posPageSource, /id="prodFormBarcode"[\s\S]{0,100}maxlength="50"/);
+  assert.match(
+    posPageSource,
+    /document\.getElementById\('prodFormBarcode'\)\.value = p\?\.barcode \|\| ''/,
+  );
+  assert.match(posPageSource, /barcode,\s*category: categoryValue/);
+  assert.match(
+    posPageSource,
+    /String\(p\.barcode \|\| ''\)[\s\S]{0,60}\.toLowerCase\(\)[\s\S]{0,40}\.includes\(search\)/,
+  );
+});
+test('product barcode is stored in the baseline schema and upgraded by migration', () => {
+  assert.match(databaseSchemaSource, /barcode text/);
+  assert.match(
+    databaseSchemaSource,
+    /products_barcode_unique[\s\S]*ON products\(outlet_id, barcode\)/,
+  );
+  assert.match(productBarcodeMigrationSource, /ADD COLUMN IF NOT EXISTS barcode text/);
+  assert.match(
+    productBarcodeMigrationSource,
+    /CREATE UNIQUE INDEX IF NOT EXISTS products_barcode_unique[\s\S]*ON products\(outlet_id, barcode\)/,
+  );
+});
 test('shift, attendance, and held-order controls derive their labels from runtime state', () => {
   assert.match(posPageSource, /id="activeShiftStatusText"/);
   assert.match(posPageSource, /activeShift\.shiftName \|\| 'Shift'/);
@@ -326,10 +367,12 @@ test('product Excel template contains the expected spreadsheet columns', () => {
 
   const files = unzipSync(context.window.ProductXlsx.createTemplate());
   const worksheet = strFromU8(files['xl/worksheets/sheet1.xml']);
-  for (const header of ['SKU', 'Nama Produk', 'Kategori', 'Harga Jual', 'Modal', 'Stok'])
+  for (const header of ['SKU', 'Barcode', 'Nama Produk', 'Kategori', 'Harga Jual', 'Modal', 'Stok'])
     assert.ok(worksheet.includes(`<t>${header}</t>`));
-  for (const unsupportedField of ['Barcode', 'Satuan', 'Stok Minimum'])
+  for (const unsupportedField of ['Satuan', 'Stok Minimum'])
     assert.ok(!worksheet.includes(`<t>${unsupportedField}</t>`));
+  assert.match(productXlsxSource, /barcode: get\('barcode'\)/);
+  assert.match(productXlsxSource, /requiredHeaders = \['sku', 'nama produk'/);
 });
 test('attendance events include the geolocation capture timestamp required by the server', async () => {
   const savedState = {
@@ -595,6 +638,7 @@ test('product import updates matching SKU and name, and suffixes conflicting SKU
       rowNumber: 2,
       sku: 'MATCH',
       name: 'produk sama',
+      barcode: '0012345678905',
       category: 'Jangan ubah',
       price: 1200,
       cost: 600,
@@ -604,6 +648,7 @@ test('product import updates matching SKU and name, and suffixes conflicting SKU
       rowNumber: 3,
       sku: 'BASE',
       name: 'Nama Baru',
+      barcode: '0098765432100',
       category: 'Kategori',
       price: 900,
       cost: 400,
@@ -665,6 +710,11 @@ test('product import updates matching SKU and name, and suffixes conflicting SKU
     .find((product) => product.id === 'existing-match');
   assert.equal(updatedMatch.stock, 5);
   assert.equal(updatedMatch.stockDelta, 3);
+  assert.equal(updatedMatch.barcode, '0012345678905');
+  assert.equal(
+    runtime.state.products.find((product) => product.sku === 'BASE-D').barcode,
+    '0098765432100',
+  );
   assert.ok(runtime.state.products.some((product) => product.sku === 'BASE-D'));
   assert.ok(runtime.state.products.some((product) => product.sku === 'BASE-D2'));
   const duplicateProduct = runtime.state.products.find((product) => product.sku === 'DUP');
@@ -682,6 +732,85 @@ test('product import updates matching SKU and name, and suffixes conflicting SKU
       (event) => event.type === 'stock.delta' && event.payload.productId === duplicateProduct.id,
     ),
     false,
+  );
+});
+test('product import rejects duplicate barcodes within the same batch', async () => {
+  const savedState = {
+    products: [],
+    settings: {
+      serverSession: {
+        user: { id: 'admin-a', role: 'Admin', outletId: 'outlet-a' },
+      },
+    },
+    activeOutlet: 'outlet-a',
+  };
+  let uuid = 0;
+  const context = {
+    AbortSignal,
+    TextEncoder,
+    createPosStorage: () => ({
+      readSavedState: async () => savedState,
+      queueEncryptedState() {},
+      flushEncryptedWrites: async () => {},
+    }),
+    createUuid: () => `generated-${++uuid}`,
+    navigator: { onLine: false },
+    roleEventTypes,
+  };
+  loadPosRuntime(context);
+
+  const runtime = await context.createPosRuntime();
+  const result = await runtime.importProducts([
+    {
+      rowNumber: 2,
+      sku: 'ONE',
+      name: 'Produk Satu',
+      barcode: '0012345678905',
+      category: 'Umum',
+      price: 100,
+      cost: 50,
+      stock: 1,
+    },
+    {
+      rowNumber: 3,
+      sku: 'TWO',
+      name: 'Produk Dua',
+      barcode: '0012345678905',
+      category: 'Umum',
+      price: 100,
+      cost: 50,
+      stock: 1,
+    },
+  ]);
+
+  assert.equal(result.added, 1);
+  assert.equal(result.errors.length, 1);
+  assert.equal(result.errors[0].row, 3);
+  assert.equal(runtime.state.products.length, 1);
+});
+test('product upsert stores an optional barcode in the sync event', async () => {
+  const { runtime } = await createClearRuntime({
+    products: [],
+    settings: {
+      serverSession: {
+        user: { id: 'admin-a', role: 'Admin', outletId: 'outlet-a' },
+      },
+    },
+    activeOutlet: 'outlet-a',
+  });
+  runtime.saveProduct({
+    name: 'Produk Barcode',
+    sku: 'SKU-BARCODE',
+    barcode: '0012345678905',
+    category: 'Uji',
+    price: 1000,
+    cost: 500,
+    stock: 3,
+  });
+  assert.equal(runtime.state.products[0].barcode, '0012345678905');
+  assert.equal(
+    runtime.state.syncOutbox.find((event) => event.type === 'product.upsert').payload.barcode,
+    '0012345678905',
   );
 });
 test('product import chunks bulk events at 500 products', async () => {

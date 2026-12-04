@@ -18,6 +18,8 @@ export async function applyCatalogEvent({
     );
   } else if (event.type === 'product.upsert') {
     const p = event.payload;
+    const hasBarcode = Object.prototype.hasOwnProperty.call(p, 'barcode');
+    const barcode = typeof p.barcode === 'string' ? p.barcode.trim() || null : p.barcode;
     const variants = p.variants == null ? [] : p.variants;
     const hasImageId = Object.prototype.hasOwnProperty.call(p, 'imageId');
     const imageId = hasImageId ? p.imageId : null;
@@ -45,7 +47,7 @@ export async function applyCatalogEvent({
       typeof p.name !== 'string' ||
       !p.name.trim() ||
       p.name.length > 80 ||
-      (p.barcode != null && (typeof p.barcode !== 'string' || p.barcode.length > 50)) ||
+      (barcode != null && (typeof barcode !== 'string' || barcode.length > 50)) ||
       !Number.isSafeInteger(p.price) ||
       p.price < 0 ||
       !Number.isSafeInteger(p.cost ?? 0) ||
@@ -71,7 +73,7 @@ export async function applyCatalogEvent({
        WHERE id=$1 OR (outlet_id=$2 AND sku=$3)
          OR (outlet_id=$2 AND deleted_at IS NULL AND $4::text IS NOT NULL AND barcode=$4)
        FOR UPDATE`,
-      [p.id, event.outletId, p.sku, p.barcode || null],
+      [p.id, event.outletId, p.sku, barcode || null],
     );
     const existingProduct = productIdentity.rows.find((row) => row.id === p.id);
     if (existingProduct && existingProduct.outlet_id !== scope)
@@ -82,7 +84,7 @@ export async function applyCatalogEvent({
       throw Object.assign(new Error('Ikon produk tidak valid.'), { status: 400 });
     if (
       productIdentity.rows.some(
-        (row) => row.id !== p.id && (row.sku === p.sku || (p.barcode && row.barcode === p.barcode)),
+        (row) => row.id !== p.id && (row.sku === p.sku || (barcode && row.barcode === barcode)),
       )
     ) {
       throw Object.assign(new Error('SKU atau barcode produk sudah dipakai produk lain.'), {
@@ -173,7 +175,7 @@ export async function applyCatalogEvent({
       p.id,
       event.outletId,
       p.sku,
-      p.barcode || null,
+      hasBarcode ? barcode || null : existingProduct?.barcode || null,
       p.name,
       categoryId,
       unit,

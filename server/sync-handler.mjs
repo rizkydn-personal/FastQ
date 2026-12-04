@@ -775,6 +775,7 @@ export function createSyncHandler({
         difference: row.difference_rupiah === null ? null : Number(row.difference_rupiah),
         cashier: metadata.cashier || null,
         openedBy: metadata.openedBy || metadata.cashier || null,
+        shiftName: metadata.shiftName || null,
         openedById: metadata.openedById || row.user_id,
         closedBy: metadata.closedBy || null,
         cashiers: Array.isArray(metadata.cashiers) ? metadata.cashiers : [],

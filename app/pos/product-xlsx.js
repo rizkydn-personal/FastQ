@@ -1,5 +1,5 @@
 (function (global) {
-  const headers = ['SKU', 'Nama Produk', 'Kategori', 'Harga Jual', 'Modal', 'Stok'];
+  const headers = ['SKU', 'Barcode', 'Nama Produk', 'Kategori', 'Harga Jual', 'Modal', 'Stok'];
   const columnLetters = (index) => {
     let value = '';
     for (index += 1; index; index = Math.floor((index - 1) / 26))
@@ -144,6 +144,7 @@
       const product = {
         rowNumber: Number(row.getAttribute('r')) || 0,
         sku: get('sku'),
+        barcode: get('barcode'),
         name: get('nama produk'),
         category: get('kategori'),
         price: get('harga jual'),

@@ -1288,8 +1288,15 @@ export async function createPosRuntime({ onChange = () => {}, onToast = () => {}
     if (!roleEventTypes[getCurrentRole()]?.has('product.upsert'))
       return showToast('Peran akun ini tidak dapat mengubah produk.');
     const existing = id ? findProductById(id) : null;
+    if (data.barcode != null && typeof data.barcode !== 'string')
+      return showToast('Barcode produk tidak valid.');
+    const barcode = Object.prototype.hasOwnProperty.call(data, 'barcode')
+      ? String(data.barcode ?? '').trim() || null
+      : existing?.barcode || null;
+    if (barcode && barcode.length > 50) return showToast('Barcode maksimal 50 karakter.');
     const productData = {
       ...data,
+      barcode,
       icon: data.icon ?? existing?.icon ?? 'cube',
       imageId: Object.prototype.hasOwnProperty.call(data, 'imageId')
         ? data.imageId
@@ -1302,6 +1309,11 @@ export async function createPosRuntime({ onChange = () => {}, onToast = () => {}
       )
     )
       return showToast('SKU sudah digunakan.');
+    if (
+      barcode &&
+      state.products.some((product) => product !== existing && product.barcode === barcode)
+    )
+      return showToast('Barcode sudah digunakan.');
     const before = Number(existing?.stock) || 0;
     if (existing) {
       Object.assign(existing, productData);
@@ -1360,6 +1372,11 @@ export async function createPosRuntime({ onChange = () => {}, onToast = () => {}
     const productsBySku = new Map(
       state.products.map((product) => [product.sku.toLowerCase(), product]),
     );
+    const productsByBarcode = new Map(
+      state.products
+        .filter((product) => product.barcode)
+        .map((product) => [product.barcode, product]),
+    );
     const validQuantity = (value) =>
       Number.isFinite(value) &&
       value >= 0 &&
@@ -1374,6 +1391,7 @@ export async function createPosRuntime({ onChange = () => {}, onToast = () => {}
       const sku = String(row?.sku ?? '').trim();
       const name = String(row?.name ?? '').trim();
       const category = String(row?.category ?? '').trim();
+      const barcode = row?.barcode == null ? '' : String(row.barcode).trim();
       const price = row?.price === '' || row?.price == null ? Number.NaN : Number(row.price);
       const cost = row?.cost === '' || row?.cost == null ? Number.NaN : Number(row.cost);
       const stock = row?.stock === '' || row?.stock == null ? Number.NaN : Number(row.stock);
@@ -1386,22 +1404,38 @@ export async function createPosRuntime({ onChange = () => {}, onToast = () => {}
               ? 'Kategori wajib diisi.'
               : category.length > 40
                 ? 'Kategori maksimal 40 karakter.'
-                : !Number.isSafeInteger(price) || price < 0
-                  ? 'Harga jual harus bilangan bulat nol atau lebih.'
-                  : !Number.isSafeInteger(cost) || cost < 0
-                    ? 'Modal harus bilangan bulat nol atau lebih.'
-                    : !validQuantity(stock)
-                      ? 'Stok harus nol atau lebih dengan maksimal 3 angka desimal.'
-                      : null;
+                : barcode.length > 50
+                  ? 'Barcode maksimal 50 karakter.'
+                  : !Number.isSafeInteger(price) || price < 0
+                    ? 'Harga jual harus bilangan bulat nol atau lebih.'
+                    : !Number.isSafeInteger(cost) || cost < 0
+                      ? 'Modal harus bilangan bulat nol atau lebih.'
+                      : !validQuantity(stock)
+                        ? 'Stok harus nol atau lebih dengan maksimal 3 angka desimal.'
+                        : null;
       if (error) {
         result.errors.push({ row: line, message: error });
         continue;
       }
 
       const existing = productsBySku.get(sku.toLowerCase());
-      if (existing && existing.name.trim().toLowerCase() === name.toLowerCase()) {
+      const updatesExisting = existing && existing.name.trim().toLowerCase() === name.toLowerCase();
+      const barcodeOwner = barcode ? productsByBarcode.get(barcode) : null;
+      if (barcodeOwner && barcodeOwner !== (updatesExisting ? existing : null)) {
+        result.errors.push({ row: line, message: 'Barcode sudah digunakan produk lain.' });
+        continue;
+      }
+      if (updatesExisting) {
         const before = Number(existing.stock) || 0;
-        Object.assign(existing, { price, cost, stock });
+        if (
+          barcode &&
+          existing.barcode &&
+          existing.barcode !== barcode &&
+          productsByBarcode.get(existing.barcode) === existing
+        )
+          productsByBarcode.delete(existing.barcode);
+        Object.assign(existing, { price, cost, stock }, barcode ? { barcode } : {});
+        if (barcode) productsByBarcode.set(barcode, existing);
         existing.stockByOutlet = {
           ...(existing.stockByOutlet || {}),
           [state.activeOutlet]: stock,
@@ -1472,6 +1506,7 @@ export async function createPosRuntime({ onChange = () => {}, onToast = () => {}
       const product = {
         id: createUuid(),
         sku: productSku,
+        barcode: barcode || null,
         name,
         category,
         price,
@@ -1484,10 +1519,11 @@ export async function createPosRuntime({ onChange = () => {}, onToast = () => {}
       };
       state.products.unshift(product);
       productsBySku.set(productSku.toLowerCase(), product);
+      if (barcode) productsByBarcode.set(barcode, product);
       addBulkProduct({
         id: product.id,
         sku: product.sku,
-        barcode: null,
+        barcode: product.barcode,
         name: product.name,
         category: product.category,
         unit: 'pcs',

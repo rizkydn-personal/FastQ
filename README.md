@@ -277,17 +277,42 @@ Perintah tersebut dijalankan dari direktori `android`. Jalankan `adb devices` se
 
 Untuk rilis Play Store atau distribusi release:
 
-1. Buat upload keystore yang aman, jangan commit file keystore atau password ke Git.
-2. Isi `keystoreProperties` atau signing config pada `android/app/build.gradle`, lalu jalankan bundle release.
-3. Naikkan `versionCode` dan `versionName` di `android/app/build.gradle` untuk setiap build yang dipublikasikan.
-4. Uji APK/AAB pada perangkat nyata untuk login, sinkronisasi, lokasi, SQLite, barcode, dan notifikasi.
-5. Jangan menjalankan migration database dari aplikasi Android; migrasi tetap dijalankan dari komputer admin dengan `POS_MIGRATION_DATABASE_URL`.
+1. Buat upload keystore di luar repository. Keytool akan meminta password secara interaktif:
+
+   ```powershell
+   keytool -genkeypair -v -keystore "$HOME\fastq-upload.jks" -alias fastq-upload -keyalg RSA -keysize 2048 -validity 10000
+   ```
+
+2. Buat `android/keystore.properties` secara lokal dengan isi berikut, lalu ganti path dan password:
+
+   ```properties
+   storeFile=C:/Users/USERNAME/fastq-upload.jks
+   storePassword=REPLACE_WITH_KEYSTORE_PASSWORD
+   keyAlias=fastq-upload
+   keyPassword=REPLACE_WITH_KEY_PASSWORD
+   ```
+
+   File properti dan file keystore sudah diabaikan Git. Jangan commit, unggah, atau bagikan keduanya. Simpan backup keystore dengan aman; pembaruan aplikasi harus ditandatangani dengan key yang sama.
+
+3. Build release dari folder `android`:
+
+   ```powershell
+   .\gradlew.bat assembleRelease
+   .\gradlew.bat bundleRelease
+   ```
+
+   Untuk Google Play, daftarkan upload key di Play Console dan gunakan Play App Signing. Tanpa `android/keystore.properties`, APK release tetap dibuat tanpa tanda tangan.
+
+4. Naikkan `versionCode` dan `versionName` di `android/app/build.gradle` untuk setiap build yang dipublikasikan.
+5. Uji APK/AAB pada perangkat nyata untuk login, sinkronisasi, lokasi, SQLite, barcode, dan notifikasi.
+6. Jangan menjalankan migration database dari aplikasi Android; migrasi tetap dijalankan dari komputer admin dengan `POS_MIGRATION_DATABASE_URL`.
 
 Output build:
 
 - Debug APK: `android/app/build/outputs/apk/debug/app-debug.apk`
-- Release APK: `android/app/build/outputs/apk/release/app-release.apk`
-- Release AAB: `android/app/build/outputs/bundle/release/app-release.aab`
+- Signed release APK: `android/app/build/outputs/apk/release/app-release.apk`
+- Unsigned release APK (tanpa keystore): `android/app/build/outputs/apk/release/app-release-unsigned.apk`
+- Signed release AAB: `android/app/build/outputs/bundle/release/app-release.aab`
 
 ## Fitur
 

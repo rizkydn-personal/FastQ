@@ -88,3 +88,78 @@ test('discount request accepts a Piutang sale on the same shift', async () => {
     isUuid,
   });
 });
+
+test('discount request accepts the full sale discount when its sale marker and totals match', async () => {
+  const outletId = '00000000-0000-4000-8000-000000000001';
+  const shiftId = '00000000-0000-4000-8000-000000000030';
+  const saleId = '00000000-0000-4000-8000-000000000020';
+  const requestId = '00000000-0000-4000-8000-000000000099';
+  const kasirId = '00000000-0000-4000-8000-000000000002';
+  const deviceId = '00000000-0000-4000-8000-000000000003';
+  let canonical;
+  const client = {
+    async query(text, params) {
+      const sql = typeof text === 'string' ? text : text.text;
+      if (sql.includes('FROM shifts WHERE id=$1'))
+        return { rows: [{ closed_at: null }], rowCount: 1 };
+      if (sql.includes('FROM sales WHERE id=$1'))
+        return {
+          rows: [
+            {
+              shift_id: shiftId,
+              status: 'Lunas',
+              subtotal_rupiah: '20000',
+              discount_rupiah: '12000',
+            },
+          ],
+          rowCount: 1,
+        };
+      if (sql.includes('SELECT payload FROM sync_events')) {
+        return {
+          rows: [
+            {
+              payload: {
+                id: saleId,
+                discountApprovalStatus: 'pending',
+                discountRequestId: requestId,
+              },
+            },
+          ],
+          rowCount: 1,
+        };
+      }
+      if (sql.includes("event_type='discount.request'")) return { rows: [], rowCount: 0 };
+      if (sql.includes('UPDATE sync_events SET payload=$1')) canonical = params[0];
+      return { rows: [], rowCount: 1 };
+    },
+  };
+  await applyDiscountEvent({
+    client,
+    event: {
+      id: '00000000-0000-4000-8000-000000000050',
+      type: 'discount.request',
+      payload: {
+        id: requestId,
+        scope: 'sale',
+        saleId,
+        saleNumber: 'TRX-TEST',
+        shiftId,
+        requestedById: kasirId,
+        requestDeviceId: deviceId,
+        approvalStatus: 'pending',
+        kind: 'amount',
+        value: 12000,
+        baseAmount: 20000,
+      },
+    },
+    scope: outletId,
+    actor: { id: kasirId, role: 'Kasir', name: 'Kasir Uji' },
+    deviceId,
+    isUuid,
+  });
+  assert.equal(canonical.scope, 'sale');
+  assert.equal(canonical.value, 12000);
+  assert.equal(canonical.approvalStatus, 'pending');
+  assert.equal(canonical.outletId, outletId);
+  assert.equal(canonical.requestedByName, 'Kasir Uji');
+});

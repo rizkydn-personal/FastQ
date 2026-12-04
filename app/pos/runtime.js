@@ -126,6 +126,7 @@ export async function createPosRuntime({ onChange = () => {}, onToast = () => {}
   state.deviceId ||= createUuid();
   state.products ||= [];
   state.sales ||= [];
+  state.discountRequests ||= [];
   state.shifts ||= [];
   state.cashMovements ||= [];
   state.outlets ||= [];
@@ -302,6 +303,8 @@ export async function createPosRuntime({ onChange = () => {}, onToast = () => {}
       user: session?.user || null,
       profile: state.settings.profile || null,
       role: getCurrentRole(),
+      canApproveCashMovements: roleEventTypes[getCurrentRole()]?.has('cash.approval') === true,
+      canApproveDiscounts: roleEventTypes[getCurrentRole()]?.has('discount.approval') === true,
       currentUser: getCurrentUserName(),
       outletId: state.activeOutlet,
       outlet:
@@ -322,6 +325,7 @@ export async function createPosRuntime({ onChange = () => {}, onToast = () => {}
       cartDiscount,
       globalDiscount: cartDiscount?.kind === 'amount' ? cartDiscount.value : 0,
       sales: state.sales,
+      discountRequests: state.discountRequests || [],
       salesHasMore,
       stockMovements: state.stockMovements,
       stockHistoryHasMore,
@@ -449,6 +453,8 @@ export async function createPosRuntime({ onChange = () => {}, onToast = () => {}
         const old = state.discountRequests.find((x) => x.id === d.id);
         if (old) Object.assign(old, d);
         else state.discountRequests.push(d);
+        const sale = d.scope === 'sale' && state.sales.find((item) => item.id === d.saleId);
+        if (sale) sale.discountApprovalStatus = d.approvalStatus;
         break;
       }
     }
@@ -1156,24 +1162,24 @@ export async function createPosRuntime({ onChange = () => {}, onToast = () => {}
     const lineTotal = Math.round(Number(line.price) * Number(line.qty));
     if (!Number.isSafeInteger(value) || value < 0 || value > lineTotal)
       return showToast('Nominal diskon harus sesuai dengan nilai produk.');
-    if (value > 0 && getCurrentRole() === 'Kasir' && value > Math.round((lineTotal * 10) / 100))
-      return showToast('Diskon item kasir maksimal 10% dari nilai produk.');
     line.discount = value ? { kind: 'amount', value } : null;
     persistState();
     return true;
   }
   function changeDiscount(kind, value) {
     value = Number(value);
-    if (!Number.isFinite(value) || value < 0 || (kind === 'percent' && value > 100))
-      return showToast('Diskon tidak valid.');
-    const base = getCartTotals().subtotal - getCartTotals().itemDiscount;
-    if (
-      getCurrentRole() === 'Kasir' &&
-      (kind === 'percent' ? value > 10 : value > Math.round(base * 0.1))
-    )
-      return showToast('Diskon di atas 10% memerlukan persetujuan Admin.');
+    if (!Number.isFinite(value) || value < 0 || (kind === 'percent' && value > 100)) {
+      showToast('Diskon tidak valid.');
+      return false;
+    }
+    const discountBase = getCartTotals().subtotal - getCartTotals().itemDiscount;
+    if (kind === 'amount' && value > discountBase) {
+      showToast('Nominal diskon tidak boleh melebihi nilai transaksi.');
+      return false;
+    }
     cartDiscount = value ? { kind, value } : null;
     persistState();
+    return true;
   }
   function holdCurrentSale(name) {
     if (!cart.length) return showToast('Keranjang masih kosong.');
@@ -1218,6 +1224,8 @@ export async function createPosRuntime({ onChange = () => {}, onToast = () => {}
     }
     const id = createUuid(),
       at = new Date().toISOString(),
+      isCashier = getCurrentRole() === 'Kasir',
+      discountRequestId = isCashier && t.d + t.itemDiscount > 0 ? createUuid() : null,
       sale = {
         id,
         number: createSaleNumber(id, at),
@@ -1240,6 +1248,12 @@ export async function createPosRuntime({ onChange = () => {}, onToast = () => {}
             ...(method === 'Tunai' ? { received, change: received - t.total } : {}),
           },
         ],
+        ...(t.d + t.itemDiscount > 0
+          ? {
+              discountApprovalStatus: isCashier ? 'pending' : 'approved',
+              ...(discountRequestId ? { discountRequestId } : {}),
+            }
+          : {}),
         status: 'Lunas',
         outstanding: 0,
       };
@@ -1251,6 +1265,27 @@ export async function createPosRuntime({ onChange = () => {}, onToast = () => {}
     }
     state.sales.push(sale);
     enqueueSyncEvent('sale.upsert', sale, state.activeOutlet);
+    if (discountRequestId) {
+      state.discountRequests ||= [];
+      const request = {
+        id: discountRequestId,
+        scope: 'sale',
+        saleId: sale.id,
+        saleNumber: sale.number,
+        shiftId: sale.shiftId,
+        requestedById: session.user.id,
+        requestedByName: getCurrentUserName(),
+        requestDeviceId: state.deviceId,
+        approvalStatus: 'pending',
+        kind: 'amount',
+        value: sale.discount,
+        baseAmount: sale.subtotal,
+        requestedAt: at,
+        outletId: state.activeOutlet,
+      };
+      state.discountRequests.push(request);
+      enqueueSyncEvent('discount.request', request, state.activeOutlet);
+    }
     for (const item of sale.items)
       enqueueSyncEvent(
         'stock.delta',
@@ -1634,13 +1669,24 @@ export async function createPosRuntime({ onChange = () => {}, onToast = () => {}
     void synchronizeState();
   }
   function calculateExpectedCash() {
-    return expectedCashForShift(state.activeShift, state.sales, state.cashMovements);
+    return expectedCashForShift(
+      state.activeShift,
+      state.sales,
+      state.cashMovements,
+      state.discountRequests,
+    );
   }
   function closeCashShift(actual) {
     if (!roleEventTypes[getCurrentRole()]?.has('shift.upsert'))
       return showToast('Peran akun ini tidak dapat menutup shift.');
     const shift = state.activeShift;
     if (!shift) return;
+    if (
+      state.discountRequests.some(
+        (request) => request.shiftId === shift.id && request.approvalStatus === 'pending',
+      )
+    )
+      return showToast('Selesaikan persetujuan diskon di tab Laporan sebelum menutup shift.');
     actual = Number(actual);
     if (!Number.isSafeInteger(actual) || actual < 0)
       return showToast('Jumlah uang fisik tidak valid.');
@@ -1711,6 +1757,36 @@ export async function createPosRuntime({ onChange = () => {}, onToast = () => {}
     persistState();
     publishStateChange();
     void synchronizeState();
+  }
+  function decideDiscountRequest(requestId, action) {
+    if (!roleEventTypes[getCurrentRole()]?.has('discount.approval'))
+      return showToast('Peran akun ini tidak dapat menyetujui diskon.');
+    if (!['approve', 'reject'].includes(action))
+      return showToast('Keputusan persetujuan diskon tidak valid.');
+    state.discountRequests ||= [];
+    const request = state.discountRequests.find(
+      (item) => item.id === requestId && item.approvalStatus === 'pending',
+    );
+    if (!request) return showToast('Permintaan diskon tidak ditemukan atau sudah diproses.');
+    request.approvalStatus = action === 'approve' ? 'approved' : 'rejected';
+    request.approvedBy = getCurrentUserName();
+    request.approvedById = session.user.id;
+    request.approvedAt = new Date().toISOString();
+    const sale = state.sales.find((item) => item.id === request.saleId);
+    if (sale && request.scope === 'sale') sale.discountApprovalStatus = request.approvalStatus;
+    enqueueSyncEvent(
+      'discount.approval',
+      structuredClone(request),
+      request.outletId || sale?.outletId || state.activeOutlet,
+    );
+    recordAuditEntry(
+      request.approvalStatus === 'approved' ? 'Diskon disetujui' : 'Diskon ditolak',
+      request.saleNumber || request.saleId || request.id,
+    );
+    persistState();
+    publishStateChange();
+    void synchronizeState();
+    return true;
   }
   async function transferStockBetweenOutlets({
     from,
@@ -2481,6 +2557,7 @@ export async function createPosRuntime({ onChange = () => {}, onToast = () => {}
     calculateExpectedCash,
     recordCashMovement,
     decideCashApproval,
+    decideDiscountRequest,
     transferStockBetweenOutlets,
     setActiveOutlet,
     setAttendance,

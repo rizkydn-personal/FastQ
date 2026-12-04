@@ -11,8 +11,11 @@ import {
   mergeStockSnapshot,
   prepareSyncOutbox,
 } from '../shared/sync-policy.js';
+import { calculateCartTotals } from '../shared/cart-utils.mjs';
+import { expectedCashForShift } from '../shared/shift-utils.mjs';
 import { roleEventTypes } from '../shared/sync-role-policy.mjs';
 import { PRODUCT_ICONS, isProductIcon } from '../shared/product-icons.mjs';
+import { createSaleNumber } from '../shared/pos-utils.mjs';
 
 const source = await readFile(new URL('../sw.js', import.meta.url), 'utf8');
 const runtimeSource = await readFile(new URL('../app/pos/runtime.js', import.meta.url), 'utf8');
@@ -42,6 +45,10 @@ const executableRuntimeSource = runtimeSource
 function loadPosRuntime(context) {
   if (!context.structuredClone) context.structuredClone = structuredClone;
   if (!context.URLSearchParams) context.URLSearchParams = URLSearchParams;
+  context.roleEventTypes ||= roleEventTypes;
+  context.calculateCartTotals ||= calculateCartTotals;
+  context.expectedCashForShift ||= expectedCashForShift;
+  context.createSaleNumber ||= createSaleNumber;
   context.PRODUCT_ICONS ||= PRODUCT_ICONS;
   context.isProductIcon ||= isProductIcon;
   if (!context.collectPendingStockProductIds)
@@ -115,10 +122,10 @@ test('cashier confirmations use custom dialogs instead of browser prompts', () =
   assert.match(posPageSource, /id="posConfirmDialog"/);
   assert.match(appSource, /role="alertdialog"/);
 });
-test('long product categories wrap within their table cell and render as text', () => {
+test('long product categories truncate within their table cell and remain available as text', () => {
   assert.match(
     posPageSource,
-    /class="px-4 py-3 text-xs text-slate-600 whitespace-normal break-words" title="\$\{escapeHtml\(p\.category\)\}">\$\{escapeHtml\(p\.category\)\}<\/td>/,
+    /<td class="px-4 py-3 text-xs text-slate-600">\s*<span class="block max-w-full truncate whitespace-nowrap" title="\$\{escapeHtml\(p\.category\)\}">\$\{escapeHtml\(p\.category\)\}<\/span>/,
   );
 });
 test('POS startup does not request the server session before login', async () => {
@@ -281,6 +288,156 @@ test('only Owners or Admins viewing Kasir accounts can open outlet access settin
   assert.match(posPageSource, /function canManageUserOutletAccess\(user/);
   assert.match(posPageSource, /snapshot\.role === 'Admin' && user\.role === 'Kasir'/);
   assert.match(posPageSource, /userOutletAccessButton'\)\.hidden = !canEditOutletAccess/);
+});
+test('cash approval capability follows the shared role policy', async () => {
+  for (const [role, expected] of [
+    ['Pemilik', true],
+    ['Admin', true],
+    ['Manajer', false],
+    ['Kasir', false],
+  ]) {
+    const { runtime } = await createClearRuntime({
+      settings: {
+        serverSession: {
+          user: { id: `${role}-user`, role, outletId: 'outlet-a' },
+        },
+      },
+      activeOutlet: 'outlet-a',
+    });
+
+    assert.equal(runtime.getStateSnapshot().canApproveCashMovements, expected, role);
+  }
+});
+test('reports expose discount approval actions and pending-cash guidance', () => {
+  assert.match(posPageSource, /id="discountApprovalSection"/);
+  assert.match(posPageSource, /id="discountApprovalList"/);
+  assert.match(posPageSource, /canApproveDiscounts/);
+  assert.match(posPageSource, /decideDiscountRequest/);
+  assert.match(posPageSource, /function openDiscountRequestDetails\(requestId\)/);
+  assert.match(posPageSource, /openDiscountRequestDetails\('\$\{escapeHtml\(request\.id\)\}'\)/);
+  assert.match(posPageSource, /transaction\.saleId === request\.saleId/);
+  assert.match(posPageSource, />Detail<\/button>/);
+  assert.match(posPageSource, /Diskon yang belum disetujui tidak mengurangi kas yang diharapkan/);
+});
+test('cart shows the applied product discount amount on desktop and mobile', () => {
+  const discountDetails =
+    posPageSource.match(/Diskon produk: -\$\{formatRupiah\(item\.itemDiscount\)\}/g) || [];
+  assert.equal(discountDetails.length, 2);
+});
+test('cashier transaction discounts above 10% are accepted and retain values after sync', async () => {
+  const { runtime } = await createClearRuntime(
+    {
+      activeOutlet: 'outlet-a',
+      catalogInitialized: true,
+      syncInitialized: true,
+      stockSnapshotVersion: 1,
+      products: [{ id: 'product-a', sku: 'TEST', name: 'Produk Uji', price: 10000, stock: 5 }],
+      settings: {
+        serverSession: {
+          user: { id: 'cashier-a', role: 'Kasir', outletId: 'outlet-a' },
+        },
+      },
+    },
+    {
+      online: true,
+      fetchImpl: async (url) => {
+        if (url === '/api/health/live') return { ok: true, json: async () => ({}) };
+        if (url === '/api/sync')
+          return {
+            ok: true,
+            json: async () => ({ accepted: [], events: [], cursor: 0, catalogBootstrapped: false }),
+          };
+        throw new Error(`Unexpected request: ${url}`);
+      },
+    },
+  );
+  runtime.addProductToCart('product-a');
+
+  assert.equal(runtime.changeDiscount('amount', 5000), true);
+  assert.equal(runtime.changeDiscount('amount', 10001), false);
+  assert.equal(runtime.getStateSnapshot().globalDiscount, 5000);
+
+  await runtime.synchronize();
+
+  assert.equal(runtime.getStateSnapshot().globalDiscount, 5000);
+  assert.equal(runtime.state.settings.cartDiscountDraft.kind, 'amount');
+  assert.equal(runtime.state.settings.cartDiscountDraft.value, 5000);
+});
+test('cashier checkout queues a sale-level approval request and counts unapproved discount in expected cash', async () => {
+  const { runtime } = await createClearRuntime({
+    activeOutlet: 'outlet-a',
+    activeShift: { id: 'shift-a', openingCash: 700 },
+    catalogInitialized: true,
+    syncInitialized: true,
+    stockSnapshotVersion: 1,
+    products: [{ id: 'product-a', sku: 'TEST', name: 'Produk Uji', price: 10000, stock: 5 }],
+    settings: {
+      serverSession: {
+        user: { id: 'cashier-a', role: 'Kasir', outletId: 'outlet-a' },
+      },
+    },
+  });
+  runtime.addProductToCart('product-a');
+  assert.equal(runtime.changeDiscount('amount', 5000), true);
+
+  const sale = await runtime.checkout({ method: 'Tunai', received: 5000 });
+  const snapshot = runtime.getStateSnapshot();
+  const request = snapshot.discountRequests.find((item) => item.saleId === sale.id);
+  const requestEvent = runtime.state.syncOutbox.find(
+    (event) => event.type === 'discount.request' && event.payload.saleId === sale.id,
+  );
+
+  assert.equal(sale.discountApprovalStatus, 'pending');
+  assert.ok(sale.discountRequestId);
+  assert.equal(request.scope, 'sale');
+  assert.equal(request.value, 5000);
+  assert.ok(requestEvent);
+  assert.equal(snapshot.canApproveDiscounts, false);
+  assert.equal(runtime.calculateExpectedCash(), 10700);
+});
+test('Admin discount approval updates the request and expected cash', async () => {
+  const requestId = '00000000-0000-4000-8000-000000000099';
+  const saleId = '00000000-0000-4000-8000-000000000020';
+  const { runtime } = await createClearRuntime({
+    activeOutlet: 'outlet-a',
+    activeShift: { id: 'shift-a', openingCash: 0 },
+    catalogInitialized: true,
+    syncInitialized: true,
+    stockSnapshotVersion: 1,
+    sales: [
+      {
+        id: saleId,
+        status: 'Lunas',
+        shiftId: 'shift-a',
+        discount: 1000,
+        discountApprovalStatus: 'pending',
+        payments: [{ method: 'Tunai', amount: 9000, shiftId: 'shift-a' }],
+      },
+    ],
+    discountRequests: [
+      {
+        id: requestId,
+        scope: 'sale',
+        saleId,
+        shiftId: 'shift-a',
+        value: 1000,
+        approvalStatus: 'pending',
+        outletId: 'outlet-a',
+      },
+    ],
+    settings: {
+      serverSession: {
+        user: { id: 'admin-a', role: 'Admin', outletId: 'outlet-a' },
+      },
+    },
+  });
+
+  assert.equal(runtime.getStateSnapshot().canApproveDiscounts, true);
+  assert.equal(runtime.calculateExpectedCash(), 10000);
+  assert.equal(runtime.decideDiscountRequest(requestId, 'approve'), true);
+  assert.equal(runtime.getStateSnapshot().discountRequests[0].approvalStatus, 'approved');
+  assert.equal(runtime.getStateSnapshot().sales[0].discountApprovalStatus, 'approved');
+  assert.equal(runtime.calculateExpectedCash(), 9000);
 });
 test('transaction export filter and product modal scrolling stay within their cards', () => {
   assert.match(posPageSource, /id="exportTransactionHistoryButton"/);
@@ -463,6 +620,11 @@ test('top product orbit label distinguishes top-five units from all period items
   assert.match(posPageSource, /h-\[230px\]/);
   assert.match(posPageSource, /productOrbitTopMeta/);
   assert.match(posPageSource, /#\$\{index \+ 1\} \| \$\{share\}%/);
+  assert.match(
+    posPageSource,
+    /function syncTopProductDetails\(index\)[\s\S]*?syncTopProductListSelection\(index\)/,
+  );
+  assert.match(posPageSource, /row\.setAttribute\('aria-current', active \? 'true' : 'false'\)/);
 });
 
 test('refreshing recent sales updates report data without changing older-page cursor', async () => {

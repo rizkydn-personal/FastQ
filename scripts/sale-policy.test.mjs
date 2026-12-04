@@ -38,25 +38,27 @@ test('refund record rejects a Piutang balance beyond the sale total', () => {
   );
 });
 
-test('cashier item discount within 10% needs no approval marker', () => {
+test('cashier discount at or below 10% still requires a sale-level approval request', () => {
   const sale = {
     subtotal: 10000,
     discount: 1000,
     items: [{ price: 10000, qty: 1, discount: { kind: 'percent', value: 10 } }],
   };
-  assert.equal(cashierDiscountViolation(sale), null);
+  assert.match(cashierDiscountViolation(sale), /permintaan persetujuan Admin/);
 });
 
-test('cashier item discount above 10% without an approval marker is a violation', () => {
+test('cashier discount above 10% is allowed when linked to a sale-level request', () => {
   const sale = {
     subtotal: 10000,
     discount: 5000,
     items: [{ price: 10000, qty: 1, discount: { kind: 'percent', value: 50 } }],
+    discountApprovalStatus: 'pending',
+    discountRequestId: requestId,
   };
-  assert.match(cashierDiscountViolation(sale), /10%/);
+  assert.equal(cashierDiscountViolation(sale), null);
 });
 
-test('cashier item discount above 10% with a recorded approval request is allowed', () => {
+test('legacy item request markers do not replace the required sale-level request', () => {
   const sale = {
     subtotal: 10000,
     discount: 5000,
@@ -73,46 +75,18 @@ test('cashier item discount above 10% with a recorded approval request is allowe
       },
     ],
   };
-  assert.equal(cashierDiscountViolation(sale), null);
+  assert.match(cashierDiscountViolation(sale), /permintaan persetujuan Admin/);
 });
 
-test('cashier item discount above 10% with an invalid approval request id is a violation', () => {
+test('cashier sale with a malformed request marker is rejected', () => {
   const sale = {
     subtotal: 10000,
-    discount: 5000,
-    items: [
-      {
-        price: 10000,
-        qty: 1,
-        discount: {
-          kind: 'percent',
-          value: 50,
-          pendingApproval: true,
-          approvalRequestId: 'bukan-uuid',
-        },
-      },
-    ],
+    discount: 1000,
+    items: [{ price: 10000, qty: 1 }],
+    discountApprovalStatus: 'pending',
+    discountRequestId: 'bukan-uuid',
   };
-  assert.match(cashierDiscountViolation(sale), /10%/);
-});
-
-test('cashier amount discount above 10% of the line needs an approval marker', () => {
-  const sale = {
-    subtotal: 10000,
-    discount: 2000,
-    items: [{ price: 10000, qty: 1, discount: { kind: 'amount', value: 2000 } }],
-  };
-  assert.match(cashierDiscountViolation(sale), /10%/);
-});
-
-test('cashier transaction discount above 10% is a violation', () => {
-  const sale = { subtotal: 10000, discount: 2000, items: [{ price: 10000, qty: 1 }] };
-  assert.match(cashierDiscountViolation(sale), /transaksi/);
-});
-
-test('cashier transaction discount within 10% is allowed', () => {
-  const sale = { subtotal: 10000, discount: 1000, items: [{ price: 10000, qty: 1 }] };
-  assert.equal(cashierDiscountViolation(sale), null);
+  assert.match(cashierDiscountViolation(sale), /permintaan persetujuan Admin/);
 });
 
 const uuid = '00000000-0000-4000-8000-000000000001';

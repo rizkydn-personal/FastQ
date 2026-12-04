@@ -181,9 +181,8 @@ export async function applySaleEvent({
     throw Object.assign(new Error('Nilai transaksi yang sudah tersimpan tidak dapat diubah.'), {
       status: 409,
     });
-  // T2: transaksi baru dari Kasir yang melampaui kewenangan diskon wajib
-  // tercatat sebagai permintaan persetujuan; transaksi yang sudah tersimpan
-  // (replay idempotent) tidak diperiksa ulang.
+  // T2: setiap diskon transaksi baru dari Kasir wajib memiliki permintaan
+  // persetujuan; replay transaksi yang sudah tersimpan tidak diperiksa ulang.
   if (!existingSale.rowCount && actor.role === 'Kasir' && ['Lunas', 'Piutang'].includes(s.status)) {
     const violation = cashierDiscountViolation(s);
     if (violation) throw Object.assign(new Error(violation), { status: 403 });

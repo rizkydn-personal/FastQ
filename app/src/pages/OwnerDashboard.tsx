@@ -295,16 +295,19 @@ function DetailPreviewModal({
       onClick={onClose}
     >
       <div
-        className="dashboard-preview-enter w-full sm:max-w-md bg-white rounded-t-2xl sm:rounded-xl border border-slate-200 shadow-xl overflow-hidden"
+        className="dashboard-preview-enter flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-h-[min(42rem,88dvh)] sm:max-w-md sm:rounded-xl"
         onClick={(event) => event.stopPropagation()}
       >
         {/* Header Modal */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
-          <div>
+        <div className="flex shrink-0 items-center justify-between gap-4 border-b border-slate-100 px-5 py-4">
+          <div className="min-w-0">
             <p className="text-[11px] font-medium uppercase tracking-wider text-[#1d4ed8]">
               {preview.subtitle}
             </p>
-            <h3 id="preview-modal-title" className="text-base font-semibold text-slate-900 mt-0.5">
+            <h3
+              id="preview-modal-title"
+              className="mt-0.5 break-words text-base font-semibold text-slate-900"
+            >
               {preview.title}
             </h3>
           </div>
@@ -312,19 +315,22 @@ function DetailPreviewModal({
             type="button"
             onClick={onClose}
             aria-label="Tutup pratinjau"
-            className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 transition-colors"
+            className="shrink-0 rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
           >
             <i className="ph-bold ph-x text-base" aria-hidden="true" />
           </button>
         </div>
 
         {/* Daftar Atribut Lengkap */}
-        <dl className="px-5 py-3 divide-y divide-slate-100 text-sm">
+        <dl className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-3 text-sm divide-y divide-slate-100">
           {preview.fields.map((field) => (
-            <div key={field.label} className="py-2.5 flex items-center justify-between gap-4">
-              <dt className="text-slate-500">{field.label}</dt>
+            <div
+              key={field.label}
+              className="grid grid-cols-[minmax(6rem,0.8fr)_minmax(0,1.2fr)] items-start gap-3 py-2.5 sm:gap-4"
+            >
+              <dt className="min-w-0 break-words text-slate-500">{field.label}</dt>
               <dd
-                className={`font-medium text-right tabular-nums ${field.valueClass || 'text-slate-900'}`}
+                className={`min-w-0 break-words text-right font-medium tabular-nums [overflow-wrap:anywhere] ${field.valueClass || 'text-slate-900'}`}
               >
                 {field.value}
               </dd>
@@ -333,7 +339,7 @@ function DetailPreviewModal({
         </dl>
 
         {/* Footer Modal */}
-        <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-100 flex justify-end">
+        <div className="flex shrink-0 justify-end border-t border-slate-100 bg-slate-50 px-5 py-3.5">
           <button
             type="button"
             onClick={onClose}
@@ -1442,10 +1448,10 @@ export default function OwnerDashboard() {
             <div className="dashboard-chart-stage relative mt-1 min-h-0 w-full flex-1 overflow-hidden rounded-2xl border border-slate-100 bg-slate-50/30 px-1 py-2">
               {tooltipTrendDay && tooltipTrendPoint && (
                 <div
-                  className="dashboard-chart-tooltip absolute z-10 rounded-2xl border border-slate-200 bg-white px-3 py-2 shadow-lg pointer-events-none"
+                  className={`dashboard-chart-tooltip absolute z-10 rounded-2xl border border-slate-200 bg-white px-3 py-2 shadow-lg pointer-events-none ${tooltipTrendPoint.y < chartHeight / 2 ? 'is-below' : ''}`}
                   style={{
                     left: `${Math.min(90, Math.max(10, (tooltipTrendPoint.x / chartWidth) * 100))}%`,
-                    top: `${Math.max(18, (tooltipTrendPoint.y / chartHeight) * 100)}%`,
+                    top: `${(tooltipTrendPoint.y / chartHeight) * 100}%`,
                   }}
                 >
                   <span className="block whitespace-nowrap text-[10px] font-semibold text-slate-600">
@@ -1625,7 +1631,7 @@ export default function OwnerDashboard() {
             </div>
           </section>
 
-          <section className="lg:col-span-5 flex h-[380px] flex-col items-center rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <section className="lg:col-span-5 flex h-[380px] flex-col rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
             <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100">
               <div>
                 <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-blue-700">

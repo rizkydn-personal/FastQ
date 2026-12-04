@@ -31,6 +31,32 @@
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* Restrained glass treatment for dashboard cards only. */
+.dashboard-shell [class*='rounded-2xl'][class*='shadow-sm'] {
+  border-color: rgb(100 116 139 / 0.42) !important;
+  background-color: rgb(255 255 255 / 0.78) !important;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.95),
+    0 10px 28px rgb(15 37 68 / 0.055),
+    0 1px 3px rgb(15 37 68 / 0.04) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(135%);
+  backdrop-filter: blur(14px) saturate(135%);
+}
+
+.dashboard-shell [class*='border-slate-100'],
+.dashboard-shell [class*='border-slate-200'] {
+  border-color: rgb(100 116 139 / 0.32) !important;
+}
+
+.dashboard-shell [class*='border-slate-300'] {
+  border-color: rgb(71 85 105 / 0.42) !important;
+}
+
+.dashboard-shell [class*='divide-slate-100'] > :not([hidden]) ~ :not([hidden]),
+.dashboard-shell [class*='divide-slate-200'] > :not([hidden]) ~ :not([hidden]) {
+  border-color: rgb(100 116 139 / 0.3) !important;
+}
+
 .dashboard-page-shell {
   overflow-x: clip;
 }
@@ -52,7 +78,11 @@
 }
 
 .dashboard-chart-tooltip {
-  transform: translate(-50%, -100%);
+  transform: translate(-50%, calc(-100% - 0.5rem));
+}
+
+.dashboard-chart-tooltip.is-below {
+  transform: translate(-50%, 0.5rem);
 }
 
 .dashboard-chart-stage svg text {

@@ -3187,7 +3187,7 @@
           </p>
           <p id="shiftPreviewNote" class="text-xs text-slate-600 leading-relaxed">-</p>
         </div>
-        <div id="userPreviewActions" class="grid grid-cols-2 gap-2" hidden>
+        <div id="userPreviewActions" class="!hidden grid grid-cols-2 gap-2" hidden>
           <button
             id="userResetPasswordButton"
             type="button"
@@ -6545,11 +6545,18 @@
         renderShiftPage();
       }
 
+      function setUserPreviewActionsVisible(visible) {
+        const actions = document.getElementById('userPreviewActions');
+        if (!actions) return;
+        actions.hidden = !visible;
+        actions.classList.toggle('!hidden', !visible);
+      }
+
       function openCashLogPreview(index) {
         const log = shiftCashLogs[index];
         if (!log) return;
         const isIn = log.type === 'in';
-        document.getElementById('userPreviewActions').hidden = true;
+        setUserPreviewActionsVisible(false);
         document.getElementById('shiftPreviewNoteLabel').textContent = 'Keterangan';
         document.getElementById('shiftPreviewLabel').textContent = 'Detail Pergerakan Kas';
         document.getElementById('shiftPreviewTitle').textContent = isIn
@@ -6579,7 +6586,7 @@
         const s = shiftHistoryData.find((item) => item.id === shiftId);
         if (!s) return;
         const isOpen = s.endFull === 'Belum ditutup';
-        document.getElementById('userPreviewActions').hidden = true;
+        setUserPreviewActionsVisible(false);
         document.getElementById('shiftPreviewNoteLabel').textContent = 'Keterangan';
         document.getElementById('shiftPreviewLabel').textContent = isOpen
           ? 'Shift Aktif'
@@ -7275,7 +7282,7 @@
       `;
         document.getElementById('shiftPreviewNoteLabel').textContent = 'Role';
         document.getElementById('shiftPreviewNote').textContent = u.scope;
-        document.getElementById('userPreviewActions').hidden = false;
+        setUserPreviewActionsVisible(true);
         document.getElementById('userResetPasswordButton').hidden =
           u.id === snapshot.user?.id || (snapshot.role === 'Admin' && u.role === 'Pemilik');
         const canEditOutletAccess = canManageUserOutletAccess(u, snapshot);

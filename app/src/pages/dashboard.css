@@ -1,3 +1,91 @@
+@font-face {
+  font-family: 'FastQ Inter';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('../../../assets/fonts/inter.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'FastQ Jakarta';
+  font-style: normal;
+  font-weight: 600 800;
+  font-display: swap;
+  src: url('../../../assets/fonts/plus-jakarta-sans.woff2') format('woff2');
+}
+
+.dashboard-shell {
+  background-image:
+    radial-gradient(ellipse at 8% 0%, rgb(219 234 254 / 0.5), transparent 34rem),
+    linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
+  font-family:
+    'FastQ Inter',
+    'Inter',
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif;
+  font-feature-settings: 'cv11', 'ss01';
+  font-optical-sizing: auto;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.dashboard-page-shell {
+  overflow-x: clip;
+}
+
+.dashboard-shell h1,
+.dashboard-shell h2,
+.dashboard-shell h3 {
+  font-family: 'FastQ Jakarta', 'Plus Jakarta Sans', 'FastQ Inter', sans-serif;
+  letter-spacing: -0.025em;
+}
+
+.dashboard-chart-stage {
+  isolation: isolate;
+}
+
+.dashboard-chart-stage circle[role='button']:focus-visible {
+  stroke: #0f172a;
+  stroke-width: 2;
+}
+
+.dashboard-chart-tooltip {
+  transform: translate(-50%, -100%);
+}
+
+.dashboard-chart-stage svg text {
+  user-select: none;
+}
+
+.dashboard-product-layout {
+  grid-template-columns: minmax(0, 1.35fr) minmax(118px, 0.85fr);
+}
+
+.dashboard-product-layout.is-empty {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.dashboard-product-layout.is-empty .dashboard-product-donut-column {
+  border-left: 0;
+  padding-left: 0;
+}
+
+.dashboard-product-layout.is-empty .dashboard-product-donut-column.empty {
+  display: flex;
+}
+
+@media (max-width: 1100px) {
+  .dashboard-product-layout:not(.is-empty) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dashboard-product-layout:not(.is-empty) .dashboard-product-donut-column {
+    display: none;
+  }
+}
+
 .dashboard-preview-enter {
   animation: dashboard-preview-fade 150ms ease-out both;
 }

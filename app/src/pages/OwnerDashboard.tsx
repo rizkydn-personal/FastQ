@@ -32,18 +32,28 @@ type LowStockProduct = {
   quantity: string | number;
   min_stock: string | number;
 };
+type TopProduct = { name: string; sku: string; quantity: string | number; value: string | number };
 type DashboardData = {
   revenue: string | number;
+  gross_profit: string | number;
+  capital: string | number;
+  item_volume: string | number;
   transactions: number;
   receivables: string | number;
   outlets: Array<{ id: string; name: string }>;
   lowStock: LowStockProduct[];
+  topProducts: TopProduct[];
   byCashier: BreakdownRow[];
   byPayment: BreakdownRow[];
   byCategory: BreakdownRow[];
   trend: TrendDay[];
   sales: DashboardSale[];
 };
+type StoreAccessData = {
+  stores: Array<{ id: string; name: string; code: string; address: string }>;
+  users: Array<{ id: string; name: string; role: string; storeIds: string[] }>;
+};
+type SessionUser = { id: string; name: string; role: string };
 type Preview = {
   subtitle: string;
   title: string;
@@ -340,12 +350,15 @@ function DetailPreviewModal({
 export default function OwnerDashboard() {
   const [authenticated, setAuthenticated] = useState(false);
   const [checkingSession, setCheckingSession] = useState(true);
+  const [sessionUser, setSessionUser] = useState<SessionUser | null>(null);
   const [login, setLogin] = useState({ identifier: '', password: '', totp: '' });
   const [requiresTotp, setRequiresTotp] = useState(false);
 
   const [outlet, setOutlet] = useState('');
   const [days, setDays] = useState(30);
   const [data, setData] = useState<DashboardData | null>(null);
+  const [activeTrendIndex, setActiveTrendIndex] = useState<number | null>(null);
+  const [chartDetail, setChartDetail] = useState(false);
   const [listPages, setListPages] = useState({
     categories: 1,
     cashiers: 1,
@@ -358,6 +371,15 @@ export default function OwnerDashboard() {
   const dashboardRequestId = useRef(0);
   const [signingOut, setSigningOut] = useState(false);
   const [previewItem, setPreviewItem] = useState<Preview | null>(null);
+  const [storeAccess, setStoreAccess] = useState<StoreAccessData | null>(null);
+  const [storeManagementOpen, setStoreManagementOpen] = useState(false);
+  const [newStoreName, setNewStoreName] = useState('');
+  const [newStoreAddress, setNewStoreAddress] = useState('');
+  const [editingStoreId, setEditingStoreId] = useState<string | null>(null);
+  const [editStoreName, setEditStoreName] = useState('');
+  const [editStoreAddress, setEditStoreAddress] = useState('');
+  const [managementError, setManagementError] = useState('');
+  const [managementBusy, setManagementBusy] = useState(false);
 
   useEffect(() => {
     setRequiresTotp(false);
@@ -367,8 +389,12 @@ export default function OwnerDashboard() {
   useEffect(() => {
     let active = true;
     fetch(`${API_BASE}/api/auth/session`, { credentials: 'include' })
-      .then((res) => {
-        if (active) setAuthenticated(res.ok);
+      .then(async (res) => {
+        const body = await res.json();
+        if (active) {
+          setAuthenticated(res.ok);
+          setSessionUser(res.ok ? body.user : null);
+        }
       })
       .catch(() => {
         if (active) setAuthenticated(false);
@@ -397,6 +423,7 @@ export default function OwnerDashboard() {
         setRequiresTotp(true);
         return;
       }
+      setSessionUser(body.user);
       setAuthenticated(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Login gagal.');
@@ -451,11 +478,139 @@ export default function OwnerDashboard() {
     }
   }
 
+  async function loadStoreAccess() {
+    try {
+      const response = await fetch(`${API_BASE}/api/auth/store-access`, {
+        credentials: 'include',
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || 'Akses toko tidak dapat dimuat.');
+      setStoreAccess(body);
+      setManagementError('');
+    } catch (err) {
+      setManagementError(err instanceof Error ? err.message : 'Akses toko tidak dapat dimuat.');
+    }
+  }
+
+  async function createStore(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setManagementBusy(true);
+    setManagementError('');
+    try {
+      const response = await fetch(`${API_BASE}/api/auth/stores`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: newStoreName, address: newStoreAddress }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || 'Toko tidak dapat dibuat.');
+      setNewStoreName('');
+      setNewStoreAddress('');
+      await Promise.all([loadStoreAccess(), loadDashboard()]);
+    } catch (err) {
+      setManagementError(err instanceof Error ? err.message : 'Toko tidak dapat dibuat.');
+    } finally {
+      setManagementBusy(false);
+    }
+  }
+
+  async function saveStoreDetails(event: FormEvent<HTMLFormElement>, storeId: string) {
+    event.preventDefault();
+    setManagementBusy(true);
+    setManagementError('');
+    try {
+      const response = await fetch(`${API_BASE}/api/auth/stores`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          storeId,
+          name: editStoreName,
+          address: editStoreAddress,
+        }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || 'Detail toko tidak dapat disimpan.');
+      setStoreAccess((current) =>
+        current
+          ? {
+              ...current,
+              stores: current.stores.map((store) => (store.id === storeId ? body.store : store)),
+            }
+          : current,
+      );
+      setData((current) =>
+        current
+          ? {
+              ...current,
+              outlets: current.outlets.map((store) =>
+                store.id === storeId ? { ...store, name: body.store.name } : store,
+              ),
+            }
+          : current,
+      );
+      setEditingStoreId(null);
+      await loadDashboard();
+    } catch (err) {
+      setManagementError(err instanceof Error ? err.message : 'Detail toko tidak dapat disimpan.');
+    } finally {
+      setManagementBusy(false);
+    }
+  }
+
+  function updateSelectedStores(userId: string, storeIds: string[]) {
+    setStoreAccess((current) =>
+      current
+        ? {
+            ...current,
+            users: current.users.map((user) => (user.id === userId ? { ...user, storeIds } : user)),
+          }
+        : current,
+    );
+  }
+
+  async function saveStoreAccess(userId: string) {
+    const user = storeAccess?.users.find((item) => item.id === userId);
+    if (!user) return;
+    setManagementBusy(true);
+    setManagementError('');
+    try {
+      const response = await fetch(`${API_BASE}/api/auth/store-access`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, storeIds: user.storeIds }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || 'Akses toko tidak dapat disimpan.');
+      setStoreAccess((current) =>
+        current
+          ? {
+              ...current,
+              users: current.users.map((item) =>
+                item.id === userId ? { ...item, storeIds: body.storeIds } : item,
+              ),
+            }
+          : current,
+      );
+    } catch (err) {
+      setManagementError(err instanceof Error ? err.message : 'Akses toko tidak dapat disimpan.');
+    } finally {
+      setManagementBusy(false);
+    }
+  }
+
   useEffect(() => {
     const controller = new AbortController();
     if (authenticated) void loadDashboard(controller.signal);
     return () => controller.abort();
   }, [authenticated, outlet, days]);
+
+  useEffect(() => {
+    if (authenticated && sessionUser?.role === 'Pemilik') void loadStoreAccess();
+    else setStoreAccess(null);
+  }, [authenticated, sessionUser?.role]);
 
   useEffect(() => {
     setListPages({ categories: 1, cashiers: 1, payments: 1, sales: 1, lowStock: 1 });
@@ -472,7 +627,9 @@ export default function OwnerDashboard() {
       });
       if (!response.ok) throw new Error('Tidak dapat keluar dari akun. Coba lagi.');
       setAuthenticated(false);
+      setSessionUser(null);
       setData(null);
+      setStoreAccess(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Tidak dapat keluar dari akun.');
     } finally {
@@ -482,7 +639,7 @@ export default function OwnerDashboard() {
 
   if (checkingSession) {
     return (
-      <main className="min-h-screen bg-white flex flex-col items-center justify-center p-6 text-slate-600">
+      <main className="dashboard-shell min-h-screen bg-white flex flex-col items-center justify-center p-6 text-slate-600">
         <p className="text-sm" role="status">
           Memeriksa sesi...
         </p>
@@ -492,7 +649,7 @@ export default function OwnerDashboard() {
 
   if (!authenticated) {
     return (
-      <main className="min-h-screen bg-white text-slate-900 flex flex-col">
+      <main className="dashboard-shell min-h-screen bg-white text-slate-900 flex flex-col">
         <header className="border-b border-slate-200 px-4 sm:px-6 h-14 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <img
@@ -624,10 +781,79 @@ export default function OwnerDashboard() {
     );
   }
 
-  const maxTrend = Math.max(1, ...data.trend.map((point) => Number(point.value)));
-
-  // Pada layar mobile, tampilkan 7 hari terakhir agar batang grafik tetap proporsional tanpa scroll samping
   const visibleTrend = data.trend;
+  const trendValues = visibleTrend.map((point) => Number(point.value) || 0);
+  const maxTrend = Math.max(1, ...trendValues);
+  const chartWidth = 620;
+  const chartHeight = 250;
+  const chartTop = 28;
+  const chartBottom = 210;
+  const chartLeft = 68;
+  const chartRight = 604;
+  const axisUnit = 10 ** Math.floor(Math.log10(Math.max(maxTrend, 1)));
+  const chartStep = Math.ceil(maxTrend / 4 / (axisUnit / 4)) * (axisUnit / 4);
+  const chartAxisMax = chartStep * 4;
+  const chartPoints = trendValues.map((value, index) => ({
+    x: chartLeft + (index * (chartRight - chartLeft)) / Math.max(1, trendValues.length - 1),
+    y: chartBottom - (value / chartAxisMax) * (chartBottom - chartTop),
+  }));
+  const chartLine = chartPoints
+    .map((point, index) => {
+      if (index === 0) return `M ${point.x.toFixed(1)} ${point.y.toFixed(1)}`;
+      const previous = chartPoints[index - 1];
+      const beforePrevious = chartPoints[index - 2] || previous;
+      const next = chartPoints[index + 1] || point;
+      const distance = point.x - previous.x;
+      const control1Y = previous.y + (point.y - beforePrevious.y) / 6;
+      const control2Y = point.y - (next.y - previous.y) / 6;
+      return `C ${(previous.x + distance / 3).toFixed(1)} ${control1Y.toFixed(1)}, ${(point.x - distance / 3).toFixed(1)} ${control2Y.toFixed(1)}, ${point.x.toFixed(1)} ${point.y.toFixed(1)}`;
+    })
+    .join(' ');
+  const lastChartPoint = chartPoints[chartPoints.length - 1];
+  const chartArea = chartPoints.length
+    ? `${chartLine} L ${lastChartPoint.x.toFixed(1)} ${chartBottom} L ${chartPoints[0].x.toFixed(1)} ${chartBottom} Z`
+    : '';
+  const peakTrendValue = Math.max(0, ...trendValues);
+  const peakTrendIndex = trendValues.indexOf(peakTrendValue);
+  const trendAverage = trendValues.length
+    ? trendValues.reduce((sum, value) => sum + value, 0) / trendValues.length
+    : 0;
+  const activeTrendDays = trendValues.filter((value) => value > 0).length;
+  const topTrendDays = [...visibleTrend]
+    .sort((left, right) => Number(right.value) - Number(left.value))
+    .slice(0, 3);
+  const topProductTotal = data.topProducts.reduce(
+    (sum, product) => sum + (Number(product.quantity) || 0),
+    0,
+  );
+  const productColors = ['#315cf5', '#6488f8', '#94a3b8', '#cbd5e1', '#e7ebf2'];
+  let productDonutCursor = 0;
+  const productDonutBackground = data.topProducts.length
+    ? `conic-gradient(${data.topProducts
+        .map((product, index) => {
+          const start = productDonutCursor;
+          productDonutCursor +=
+            ((Number(product.quantity) || 0) / Math.max(1, topProductTotal)) * 360;
+          return `${productColors[index % productColors.length]} ${start}deg ${productDonutCursor}deg`;
+        })
+        .join(', ')}, #e7ebf2 ${productDonutCursor}deg 360deg)`
+    : '#e7ebf2';
+  const chartTicks = [0, 1, 2, 3, 4].map((index) => ({
+    y: chartTop + ((chartBottom - chartTop) * index) / 4,
+    value: chartAxisMax * (1 - index / 4),
+  }));
+  const tooltipTrendIndex =
+    activeTrendIndex !== null && activeTrendIndex < visibleTrend.length
+      ? activeTrendIndex
+      : peakTrendIndex;
+  const tooltipTrendPoint = chartPoints[tooltipTrendIndex];
+  const tooltipTrendDay = visibleTrend[tooltipTrendIndex];
+  const formatTrendAxis = (amount: number) =>
+    amount >= 1_000_000
+      ? `Rp ${(amount / 1_000_000).toLocaleString('id-ID', { maximumFractionDigits: 1 })} jt`
+      : amount >= 1_000
+        ? `Rp ${Math.round(amount / 1_000)} rb`
+        : `Rp ${Math.round(amount)}`;
 
   function getPage<T>(key: DashboardListKey, items: T[]) {
     const pageCount = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
@@ -648,7 +874,7 @@ export default function OwnerDashboard() {
   const renderBreakdown = (key: DashboardListKey, title: string, rows: BreakdownRow[]) => {
     const page = getPage(key, rows);
     return (
-      <div className="flex flex-col justify-between p-4 sm:p-5 bg-white border border-slate-300 rounded-xl shadow-xs">
+      <div className="flex flex-col justify-between p-4 sm:p-5 bg-white border border-slate-200 rounded-2xl shadow-sm">
         <div>
           <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 pb-2.5 border-b border-slate-200">
             {title}
@@ -757,10 +983,10 @@ export default function OwnerDashboard() {
   };
 
   return (
-    <main className="min-h-screen bg-slate-50/70 text-slate-900 antialiased overflow-x-hidden">
+    <main className="dashboard-shell dashboard-page-shell min-h-screen bg-slate-50/70 text-slate-900 antialiased">
       {/* Top Navigation Bar */}
-      <header className="sticky top-0 z-10 bg-white border-b border-slate-300">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-xl border-b border-slate-200 shadow-sm">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
             <img
               className="w-8 h-8 shrink-0 object-contain"
@@ -786,9 +1012,277 @@ export default function OwnerDashboard() {
       </header>
 
       {/* Main Content Container */}
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-5 sm:py-8 space-y-6">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7 space-y-5 sm:space-y-6">
+        {sessionUser?.role === 'Pemilik' && (
+          <section className="space-y-3">
+            <h2>
+              <button
+                type="button"
+                aria-expanded={storeManagementOpen}
+                aria-controls="store-management-panel"
+                onClick={() => setStoreManagementOpen((open) => !open)}
+                className="flex w-full items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm transition-colors hover:bg-slate-50 sm:p-5"
+              >
+                <span className="min-w-0">
+                  <span className="block text-base font-semibold text-slate-900">
+                    Toko dan akses pengguna
+                  </span>
+                  <span className="mt-1 block text-sm font-normal text-slate-600">
+                    Kelola detail toko dan akses pengguna.
+                  </span>
+                </span>
+                <i
+                  className={`ph ${storeManagementOpen ? 'ph-caret-up' : 'ph-caret-down'} shrink-0 text-lg text-slate-500`}
+                  aria-hidden="true"
+                />
+              </button>
+            </h2>
+
+            <div
+              id="store-management-panel"
+              hidden={!storeManagementOpen}
+              className="space-y-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6"
+            >
+              <form
+                onSubmit={createStore}
+                className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4"
+              >
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-800">Tambah toko baru</h3>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Nama wajib diisi; alamat opsional.
+                  </p>
+                </div>
+                <div className="grid items-end gap-3 md:grid-cols-[minmax(12rem,1fr)_minmax(16rem,1.5fr)_auto]">
+                  <label
+                    className="block text-xs font-medium text-slate-600"
+                    htmlFor="new-store-name"
+                  >
+                    Nama toko
+                    <input
+                      id="new-store-name"
+                      value={newStoreName}
+                      onChange={(event) => setNewStoreName(event.target.value)}
+                      maxLength={100}
+                      required
+                      placeholder="Contoh: FastQ Cabang Utama"
+                      className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-[#1d4ed8] focus:outline-none focus:ring-2 focus:ring-blue-100"
+                    />
+                  </label>
+                  <label
+                    className="block text-xs font-medium text-slate-600"
+                    htmlFor="new-store-address"
+                  >
+                    Alamat toko
+                    <textarea
+                      id="new-store-address"
+                      value={newStoreAddress}
+                      onChange={(event) => setNewStoreAddress(event.target.value)}
+                      maxLength={500}
+                      rows={1}
+                      placeholder="Alamat lengkap (opsional)"
+                      className="mt-1 block min-h-[42px] w-full resize-y rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-[#1d4ed8] focus:outline-none focus:ring-2 focus:ring-blue-100"
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={managementBusy}
+                    className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg bg-[#1d4ed8] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#1e40af] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <i className="ph ph-plus" aria-hidden="true" />
+                    Buat toko
+                  </button>
+                </div>
+              </form>
+
+              {managementError && (
+                <p
+                  className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
+                  role="alert"
+                >
+                  {managementError}
+                </p>
+              )}
+
+              {storeAccess ? (
+                <div className="grid gap-3 xl:grid-cols-2">
+                  <div className="space-y-2 rounded-xl bg-slate-50/70 p-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <h3 className="text-sm font-semibold text-slate-800">Toko milik Anda</h3>
+                      </div>
+                      <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-slate-600">
+                        {storeAccess.stores.length}
+                      </span>
+                    </div>
+                    <ul className="space-y-1.5">
+                      {storeAccess.stores.map((store) => (
+                        <li
+                          key={store.id}
+                          className="rounded-lg border border-slate-200 bg-white p-2.5"
+                        >
+                          {editingStoreId === store.id ? (
+                            <form
+                              onSubmit={(event) => void saveStoreDetails(event, store.id)}
+                              className="space-y-2.5"
+                            >
+                              <label className="block text-xs font-medium text-slate-600">
+                                Nama toko
+                                <input
+                                  value={editStoreName}
+                                  onChange={(event) => setEditStoreName(event.target.value)}
+                                  maxLength={100}
+                                  required
+                                  className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#1d4ed8] focus:outline-none"
+                                />
+                              </label>
+                              <label className="block text-xs font-medium text-slate-600">
+                                Alamat toko
+                                <textarea
+                                  value={editStoreAddress}
+                                  onChange={(event) => setEditStoreAddress(event.target.value)}
+                                  maxLength={500}
+                                  rows={2}
+                                  className="mt-1 block w-full resize-y rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#1d4ed8] focus:outline-none"
+                                />
+                              </label>
+                              <div className="flex justify-end gap-2">
+                                <button
+                                  type="button"
+                                  disabled={managementBusy}
+                                  onClick={() => setEditingStoreId(null)}
+                                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+                                >
+                                  Batal
+                                </button>
+                                <button
+                                  type="submit"
+                                  disabled={managementBusy}
+                                  className="rounded-lg bg-[#1d4ed8] px-3 py-2 text-xs font-semibold text-white hover:bg-[#1e40af] disabled:opacity-50"
+                                >
+                                  Simpan detail
+                                </button>
+                              </div>
+                            </form>
+                          ) : (
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="min-w-0">
+                                <p className="truncate text-sm font-semibold text-slate-800">
+                                  {store.name}
+                                </p>
+                                <p className="mt-0.5 text-xs text-slate-500">Kode: {store.code}</p>
+                                <p className="mt-1 text-xs text-slate-600">
+                                  {store.address || 'Alamat belum ditambahkan'}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={managementBusy}
+                                onClick={() => {
+                                  setEditingStoreId(store.id);
+                                  setEditStoreName(store.name);
+                                  setEditStoreAddress(store.address || '');
+                                }}
+                                className="shrink-0 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                              >
+                                Edit
+                              </button>
+                            </div>
+                          )}
+                        </li>
+                      ))}
+                      {!storeAccess.stores.length && (
+                        <li className="rounded-lg border border-dashed border-slate-300 px-3 py-4 text-center text-sm text-slate-500">
+                          Belum ada toko.
+                        </li>
+                      )}
+                    </ul>
+                  </div>
+
+                  <div className="space-y-2 rounded-xl bg-slate-50/70 p-3">
+                    <div>
+                      <h3 className="text-sm font-semibold text-slate-800">Hak akses toko</h3>
+                    </div>
+                    <div className="space-y-2">
+                      {storeAccess.users
+                        .filter((user) => user.id !== sessionUser.id)
+                        .map((user) => (
+                          <div
+                            key={user.id}
+                            className="rounded-lg border border-slate-200 bg-white p-2.5"
+                          >
+                            <div className="mb-1.5 flex items-center justify-between gap-2">
+                              <span className="truncate text-sm font-medium text-slate-800">
+                                {user.name}
+                              </span>
+                              <span className="shrink-0 rounded-full bg-blue-50 px-2 py-1 text-xs font-medium text-blue-700">
+                                {user.role}
+                              </span>
+                            </div>
+                            {user.role === 'Pemilik' ? (
+                              <p className="text-xs text-slate-600">
+                                Pemilik mengakses semua toko yang dimilikinya.
+                              </p>
+                            ) : (
+                              <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                                <label className="min-w-0 flex-1 text-xs text-slate-600">
+                                  Toko yang dapat diakses
+                                  <select
+                                    multiple
+                                    size={Math.min(3, Math.max(1, storeAccess.stores.length))}
+                                    value={user.storeIds}
+                                    disabled={managementBusy}
+                                    onChange={(event) =>
+                                      updateSelectedStores(
+                                        user.id,
+                                        Array.from(
+                                          event.currentTarget.selectedOptions,
+                                          (option) => option.value,
+                                        ),
+                                      )
+                                    }
+                                    className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm"
+                                  >
+                                    {storeAccess.stores.map((store) => (
+                                      <option key={store.id} value={store.id}>
+                                        {store.name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                                <button
+                                  type="button"
+                                  disabled={managementBusy}
+                                  onClick={() => void saveStoreAccess(user.id)}
+                                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                                >
+                                  Simpan akses
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      {!storeAccess.users.some((user) => user.id !== sessionUser.id) && (
+                        <p className="rounded-lg border border-dashed border-slate-300 px-3 py-4 text-center text-sm text-slate-500">
+                          Belum ada pengguna lain.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                !managementError && (
+                  <p className="text-sm text-slate-500" role="status">
+                    Memuat pengaturan toko...
+                  </p>
+                )
+              )}
+            </div>
+          </section>
+        )}
+
         {/* Header & Unified Filter Bar */}
-        <section className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-slate-300">
+        <section className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 p-4 sm:p-5 bg-white border border-slate-200 rounded-2xl shadow-sm">
           <div className="space-y-1">
             <h1 className="text-lg sm:text-2xl font-semibold tracking-tight text-slate-900">
               Ringkasan penjualan
@@ -805,10 +1299,10 @@ export default function OwnerDashboard() {
           >
             <div className="min-w-0 sm:w-44">
               <DashboardDropdown
-                label="Outlet"
+                label="Toko"
                 value={outlet}
                 options={[
-                  { value: '', label: 'Semua outlet' },
+                  { value: '', label: 'Semua toko' },
                   ...data.outlets.map((o) => ({ value: o.id, label: o.name })),
                 ]}
                 onChange={setOutlet}
@@ -858,156 +1352,494 @@ export default function OwnerDashboard() {
         {/* Key Metrics Card */}
         <section
           aria-label="Metrik penjualan"
-          className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-300 bg-white border border-slate-300 rounded-xl shadow-xs"
+          className="grid grid-cols-2 lg:grid-cols-4 divide-x divide-y lg:divide-y-0 divide-slate-100 bg-white border border-slate-200 rounded-2xl shadow-sm p-2.5 sm:p-3 tabular-nums"
         >
-          <div className="p-4 sm:p-5 flex items-center justify-between sm:flex-col sm:items-start gap-1">
-            <span className="text-xs font-medium text-slate-600">Omzet</span>
-            <strong className="text-lg sm:text-2xl font-semibold tracking-tight text-[#1d4ed8] tabular-nums">
+          <div className="relative min-w-0 px-3 py-2.5 border-r border-b border-slate-100 lg:border-b-0">
+            <span className="absolute top-2.5 right-2.5 flex h-8 w-8 items-center justify-center rounded-xl bg-blue-50 text-[#1447E6]">
+              <i className="ph ph-currency-circle-dollar text-base" aria-hidden="true" />
+            </span>
+            <p className="truncate whitespace-nowrap pr-8 text-[10px] font-bold uppercase tracking-[0.08em] text-[#1447E6]">
+              Penjualan bersih
+            </p>
+            <strong className="report-kpi-value mt-1 block max-w-full truncate pr-8 font-display text-[clamp(0.75rem,1.7vw,1.5rem)] font-extrabold text-[#0F2544]">
               {formatRupiah(data.revenue)}
             </strong>
+            <p className="mt-1 truncate text-[10px] text-slate-400">Total omzet periode aktif</p>
           </div>
-          <div className="p-4 sm:p-5 flex items-center justify-between sm:flex-col sm:items-start gap-1">
-            <span className="text-xs font-medium text-slate-600">Transaksi berhasil</span>
-            <strong className="text-lg sm:text-2xl font-semibold tracking-tight text-slate-900 tabular-nums">
-              {data.transactions}
+          <div className="relative min-w-0 px-3 py-2.5 border-b border-slate-100 lg:border-b-0">
+            <span className="absolute top-2.5 right-2.5 flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
+              <i className="ph ph-trend-up text-base" aria-hidden="true" />
+            </span>
+            <p className="truncate whitespace-nowrap pr-8 text-[10px] font-bold uppercase tracking-[0.08em] text-emerald-600">
+              Laba kotor
+            </p>
+            <strong className="report-kpi-value mt-1 block max-w-full truncate pr-8 font-display text-[clamp(0.75rem,1.7vw,1.5rem)] font-extrabold text-[#0F2544]">
+              {formatRupiah(data.gross_profit)}
             </strong>
+            <p className="mt-1 truncate text-[10px] text-slate-400">Margin kotor dari penjualan</p>
           </div>
-          <div className="p-4 sm:p-5 flex items-center justify-between sm:flex-col sm:items-start gap-1">
-            <span className="text-xs font-medium text-slate-600">Piutang aktif</span>
-            <strong className="text-lg sm:text-2xl font-semibold tracking-tight text-slate-900 tabular-nums">
-              {formatRupiah(data.receivables)}
+          <div className="relative min-w-0 px-3 py-2.5 border-r border-slate-100">
+            <span className="absolute top-2.5 right-2.5 flex h-8 w-8 items-center justify-center rounded-xl bg-slate-100 text-slate-600">
+              <i className="ph ph-wallet text-base" aria-hidden="true" />
+            </span>
+            <p className="truncate whitespace-nowrap pr-8 text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500">
+              Modal (HPP)
+            </p>
+            <strong className="report-kpi-value mt-1 block max-w-full truncate pr-8 font-display text-[clamp(0.75rem,1.7vw,1.5rem)] font-extrabold text-[#0F2544]">
+              {formatRupiah(data.capital)}
             </strong>
+            <p className="mt-1 truncate text-[10px] text-slate-400">Modal barang terjual</p>
+          </div>
+          <div className="relative min-w-0 px-3 py-2.5">
+            <span className="absolute top-2.5 right-2.5 flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-50 text-indigo-500">
+              <i className="ph ph-receipt text-base" aria-hidden="true" />
+            </span>
+            <p className="truncate whitespace-nowrap pr-8 text-[10px] font-bold uppercase tracking-[0.08em] text-indigo-500">
+              Volume transaksi
+            </p>
+            <strong className="report-kpi-value mt-1 block max-w-full truncate pr-8 font-display text-[clamp(0.75rem,1.7vw,1.5rem)] font-extrabold text-[#0F2544]">
+              {data.transactions}{' '}
+              <span className="text-[0.6875em] font-medium text-slate-400">trx</span>,{' '}
+              {formatQuantity(data.item_volume)}{' '}
+              <span className="text-[0.6875em] font-medium text-slate-400">item</span>
+            </strong>
+            <p className="mt-1 truncate text-[10px] text-slate-400">
+              Total transaksi dan item terjual
+            </p>
           </div>
         </section>
 
         {/* Daily Revenue Trend Card */}
-        <section className="p-4 sm:p-5 bg-white border border-slate-300 rounded-xl shadow-xs space-y-3">
-          <div className="flex items-center justify-between pb-2.5 border-b border-slate-200">
-            <h2 className="text-sm font-semibold text-slate-900">Tren omzet harian</h2>
-            <span className="text-[11px] text-slate-500">Ketuk batang untuk detail</span>
-          </div>
-
-          <div className="h-40 sm:h-44 w-full flex items-end gap-1 sm:gap-2 pt-3 border-b border-slate-300">
-            {visibleTrend.map((day, idx) => {
-              const heightPct = Math.max(6, (Number(day.value) / maxTrend) * 100);
-              const showMobileLabel = idx % 3 === 0 || idx === visibleTrend.length - 1;
-              return (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+          <section className="lg:col-span-7 flex h-[380px] flex-col rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-slate-100">
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-blue-700">
+                  Performa harian
+                </p>
+                <h2 className="mt-0.5 whitespace-nowrap text-base font-extrabold text-[#0F2544]">
+                  Trend penjualan bulanan
+                </h2>
+              </div>
+              <div className="inline-flex shrink-0 items-center rounded-xl bg-slate-100 p-1 text-[10px] font-semibold">
                 <button
-                  key={day.day}
                   type="button"
-                  onClick={() => openTrendPreview(day)}
-                  className="flex-1 h-full flex flex-col items-center justify-end group focus:outline-none"
-                  title={`${day.day}: ${formatRupiah(day.value)}, ${day.transactions} transaksi`}
+                  onClick={() => setChartDetail(false)}
+                  className={`rounded-lg px-2.5 py-1.5 ${!chartDetail ? 'bg-white text-slate-700 shadow-sm' : 'text-slate-500'}`}
                 >
-                  <div className="w-full flex-1 flex items-end justify-center">
-                    <div
-                      className="w-full max-w-[26px] bg-[#1d4ed8] group-hover:bg-[#1e40af] group-focus:bg-[#1e40af] rounded-t transition-all duration-200"
-                      style={{ height: `${heightPct}%` }}
-                    />
-                  </div>
-                  <span
-                    className={`mt-2 text-[10px] sm:text-[11px] text-slate-600 tabular-nums whitespace-nowrap ${
-                      showMobileLabel ? 'opacity-100' : 'opacity-0 sm:opacity-100'
-                    }`}
-                  >
-                    {new Date(`${day.day}T00:00:00`).toLocaleDateString('id-ID', {
+                  Normal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChartDetail(true)}
+                  className={`rounded-lg px-2.5 py-1.5 ${chartDetail ? 'bg-white text-slate-700 shadow-sm' : 'text-slate-500'}`}
+                >
+                  Detail Harian
+                </button>
+              </div>
+            </div>
+
+            <div className="dashboard-chart-stage relative mt-1 min-h-0 w-full flex-1 overflow-hidden rounded-2xl border border-slate-100 bg-slate-50/30 px-1 py-2">
+              {tooltipTrendDay && tooltipTrendPoint && (
+                <div
+                  className="dashboard-chart-tooltip absolute z-10 rounded-2xl border border-slate-200 bg-white px-3 py-2 shadow-lg pointer-events-none"
+                  style={{
+                    left: `${Math.min(90, Math.max(10, (tooltipTrendPoint.x / chartWidth) * 100))}%`,
+                    top: `${Math.max(18, (tooltipTrendPoint.y / chartHeight) * 100)}%`,
+                  }}
+                >
+                  <span className="block whitespace-nowrap text-[10px] font-semibold text-slate-600">
+                    {new Date(`${tooltipTrendDay.day}T00:00:00`).toLocaleDateString('id-ID', {
                       day: 'numeric',
                       month: 'short',
+                      year: 'numeric',
                     })}
                   </span>
-                </button>
-              );
-            })}
-          </div>
-        </section>
+                  <strong className="block whitespace-nowrap text-xs font-extrabold text-[#0F2544]">
+                    {formatRupiah(tooltipTrendDay.value)}
+                  </strong>
+                  <span className="block whitespace-nowrap text-[9px] font-semibold text-[#1447E6]">
+                    {tooltipTrendDay.transactions} transaksi
+                  </span>
+                </div>
+              )}
+              <svg
+                className="h-full w-full"
+                viewBox={`0 0 ${chartWidth} ${chartHeight}`}
+                preserveAspectRatio="xMidYMid meet"
+                role="img"
+                aria-label="Grafik kurva tren omzet harian"
+              >
+                <defs>
+                  <linearGradient id="dashboard-trend-fill" x1="0" x2="0" y1="0" y2="1">
+                    <stop offset="0%" stopColor="#315cf5" stopOpacity="0.22" />
+                    <stop offset="100%" stopColor="#315cf5" stopOpacity="0.015" />
+                  </linearGradient>
+                </defs>
+                {chartTicks.map((tick) => (
+                  <g key={tick.y}>
+                    <text
+                      x="8"
+                      y={tick.y + 4}
+                      fill="#8191aa"
+                      fontSize="11"
+                      fontFamily="FastQ Inter, sans-serif"
+                    >
+                      {formatTrendAxis(tick.value)}
+                    </text>
+                    <line
+                      x1={chartLeft}
+                      x2={chartRight}
+                      y1={tick.y}
+                      y2={tick.y}
+                      stroke="#dbe5f2"
+                      strokeDasharray="3 6"
+                    />
+                  </g>
+                ))}
+                {chartArea && <path d={chartArea} fill="url(#dashboard-trend-fill)" />}
+                {chartLine && (
+                  <path
+                    d={chartLine}
+                    fill="none"
+                    stroke="#315cf5"
+                    strokeWidth="3"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                )}
+                {tooltipTrendPoint && (
+                  <line
+                    x1={tooltipTrendPoint.x}
+                    x2={tooltipTrendPoint.x}
+                    y1={chartTop}
+                    y2={chartBottom}
+                    stroke="#315cf5"
+                    strokeWidth="1.5"
+                    strokeDasharray="4 4"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                )}
+                {chartPoints.map((point, index) => (
+                  <g key={visibleTrend[index].day}>
+                    <circle
+                      cx={point.x}
+                      cy={point.y}
+                      r="10"
+                      fill="transparent"
+                      className="cursor-pointer outline-none"
+                      tabIndex={0}
+                      role="button"
+                      aria-label={`Detail omzet ${visibleTrend[index].day}: ${formatRupiah(visibleTrend[index].value)}`}
+                      onClick={() => openTrendPreview(visibleTrend[index])}
+                      onPointerEnter={() => setActiveTrendIndex(index)}
+                      onFocus={() => setActiveTrendIndex(index)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          openTrendPreview(visibleTrend[index]);
+                        }
+                      }}
+                    />
+                    <circle
+                      cx={point.x}
+                      cy={point.y}
+                      r={
+                        index === tooltipTrendIndex
+                          ? 5
+                          : index === 0 || index === chartPoints.length - 1
+                            ? 3.5
+                            : 2
+                      }
+                      fill={
+                        index === tooltipTrendIndex ||
+                        index === 0 ||
+                        index === chartPoints.length - 1
+                          ? '#ffffff'
+                          : '#315cf5'
+                      }
+                      stroke="#315cf5"
+                      strokeWidth={
+                        index === tooltipTrendIndex ||
+                        index === 0 ||
+                        index === chartPoints.length - 1
+                          ? 2.5
+                          : 0
+                      }
+                    />
+                  </g>
+                ))}
+                {visibleTrend.map((day, index) => {
+                  const middleIndex = Math.floor((visibleTrend.length - 1) / 2);
+                  const labelStep = Math.max(1, Math.ceil(visibleTrend.length / 6));
+                  if (
+                    chartDetail
+                      ? index % labelStep !== 0 && index !== visibleTrend.length - 1
+                      : index !== 0 && index !== middleIndex && index !== visibleTrend.length - 1
+                  )
+                    return null;
+                  const x = chartPoints[index]?.x ?? chartLeft;
+                  return (
+                    <text
+                      key={`date-${day.day}`}
+                      x={x}
+                      y="238"
+                      textAnchor="middle"
+                      fill="#8191aa"
+                      fontSize="11"
+                      fontFamily="FastQ Inter, sans-serif"
+                    >
+                      {new Date(`${day.day}T00:00:00`).toLocaleDateString('id-ID', {
+                        day: 'numeric',
+                        month: 'short',
+                      })}
+                    </text>
+                  );
+                })}
+              </svg>
+            </div>
+            <div className="grid grid-cols-3 divide-x divide-slate-100 border-t border-slate-100 pt-3 text-center">
+              <div className="px-2">
+                <span className="block text-[10px] sm:text-[11px] text-slate-500">
+                  Puncak penjualan
+                </span>
+                <strong className="mt-1 block text-xs sm:text-sm font-semibold text-slate-900 tabular-nums">
+                  {formatRupiah(peakTrendValue)}
+                </strong>
+              </div>
+              <div className="px-2">
+                <span className="block text-[10px] sm:text-[11px] text-slate-500">
+                  Rata-rata harian
+                </span>
+                <strong className="mt-1 block text-xs sm:text-sm font-semibold text-slate-900 tabular-nums">
+                  {formatRupiah(Math.round(trendAverage))}
+                </strong>
+              </div>
+              <div className="px-2">
+                <span className="block text-[10px] sm:text-[11px] text-slate-500">Hari aktif</span>
+                <strong className="mt-1 block text-xs sm:text-sm font-semibold text-slate-900 tabular-nums">
+                  {activeTrendDays} / {trendValues.length} hari
+                </strong>
+              </div>
+            </div>
+          </section>
 
-        {/* Breakdown Lists Grid */}
-        <section className="space-y-3">
-          <h2 className="text-sm font-semibold text-slate-900">Rincian penjualan</h2>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
-            {renderBreakdown('categories', 'Kategori', data.byCategory)}
-            {renderBreakdown('cashiers', 'Kasir', data.byCashier)}
-            {renderBreakdown('payments', 'Metode pembayaran', data.byPayment)}
-          </div>
-        </section>
+          <section className="lg:col-span-5 flex h-[380px] flex-col items-center rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100">
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-blue-700">
+                  Ringkasan
+                </p>
+                <h2 className="mt-1 text-sm sm:text-base font-semibold text-slate-900">
+                  Produk terlaris
+                </h2>
+              </div>
+              <span className="flex shrink-0 flex-col items-end">
+                <span className="whitespace-nowrap text-[11px] font-bold text-[#1447E6]">
+                  Top 5
+                </span>
+                <span className="mt-0.5 whitespace-nowrap text-[10px] font-semibold tabular-nums text-slate-500">
+                  {data.topProducts[0]
+                    ? `#1 | ${Math.round(((Number(data.topProducts[0].quantity) || 0) / Math.max(1, topProductTotal)) * 100)}%`
+                    : '#— | 0%'}
+                </span>
+              </span>
+            </div>
+            <div
+              className={`dashboard-product-layout mt-2 grid min-h-0 flex-1 items-center gap-3 w-full ${data.topProducts.length ? '' : 'is-empty'}`}
+            >
+              <ol className="min-w-0 divide-y divide-slate-100">
+                {data.topProducts.map((product, index) => {
+                  const quantity = Number(product.quantity) || 0;
+                  const share = topProductTotal > 0 ? quantity / topProductTotal : 0;
+                  return (
+                    <li
+                      key={`${product.sku}-${index}`}
+                      className="flex min-w-0 items-center gap-2 py-2"
+                    >
+                      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-blue-50 text-[10px] font-semibold tabular-nums text-slate-600">
+                        {index + 1}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex min-w-0 items-baseline justify-between gap-1.5">
+                          <span
+                            className="truncate text-xs font-semibold text-slate-800"
+                            title={product.name}
+                          >
+                            {product.name}
+                          </span>
+                          <span className="shrink-0 text-[10px] tabular-nums text-slate-500">
+                            {formatQuantity(product.quantity)} unit
+                          </span>
+                        </span>
+                        <span className="mt-1 block h-1.5 overflow-hidden rounded-full bg-slate-200">
+                          <span
+                            className="block h-full rounded-full bg-[#315cf5]"
+                            style={{ width: `${Math.max(5, share * 100)}%` }}
+                          />
+                        </span>
+                      </span>
+                    </li>
+                  );
+                })}
+                {!data.topProducts.length && (
+                  <li className="py-8 text-center text-xs text-slate-400">
+                    Belum ada produk terjual
+                  </li>
+                )}
+              </ol>
+              <div
+                className={`dashboard-product-donut-column flex h-full flex-col items-center justify-center border-l border-slate-100 pl-3 ${data.topProducts.length ? '' : 'empty'}`}
+              >
+                <div
+                  className="relative flex h-[132px] w-[132px] shrink-0 items-center justify-center rounded-full"
+                  style={{ background: productDonutBackground }}
+                >
+                  <div className="flex h-[108px] w-[108px] flex-col items-center justify-center rounded-full border border-slate-200 bg-white text-center">
+                    <span className="font-display text-xl font-extrabold leading-none tabular-nums text-[#315CF5]">
+                      {formatQuantity(topProductTotal)}
+                    </span>
+                    <span className="mt-1 whitespace-nowrap text-[10px] font-medium text-slate-500">
+                      unit terjual
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
 
-        {/* Recent Transactions Card */}
-        <section className="p-3 sm:p-4 bg-white border border-slate-300 rounded-xl shadow-xs space-y-1">
-          <div className="flex items-center justify-between gap-3 pb-2 border-b border-slate-200">
-            <h2 className="text-sm font-semibold text-slate-900">Transaksi terbaru</h2>
-            <span className="hidden sm:inline text-[11px] text-slate-500">
-              Pilih baris untuk rincian
-            </span>
-          </div>
-
-          <div className="w-full">
-            <table className="w-full table-fixed text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-300 text-xs font-semibold text-slate-600">
-                  <th className="w-[48%] sm:w-[24%] py-2 pr-2">Transaksi</th>
-                  <th className="hidden sm:table-cell sm:w-[20%] py-2 px-2">Waktu</th>
-                  <th className="hidden md:table-cell md:w-[18%] py-2 px-2">Kasir</th>
-                  <th className="w-[19%] sm:w-[14%] py-2 px-1 sm:px-2">Status</th>
-                  <th className="w-[33%] sm:w-[24%] py-2 pl-1 sm:pl-2 text-right">Total</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 text-sm">
-                {salesPage.items.map((sale) => (
-                  <tr
-                    key={sale.sale_number}
-                    onClick={() => openSalePreview(sale)}
-                    className="hover:bg-slate-50 active:bg-slate-100 cursor-pointer transition-colors"
-                  >
-                    <td className="py-2.5 pr-2 align-top sm:align-middle overflow-hidden">
-                      <div
-                        className="max-w-full truncate font-medium text-slate-900 tabular-nums text-xs sm:text-sm"
-                        title={sale.sale_number}
-                      >
-                        {sale.sale_number}
+        {/* Period Summary & Recent Transactions */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          <section className="lg:col-span-5 space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <h2 className="whitespace-nowrap text-sm font-extrabold text-[#0F2544]">
+              Ringkasan periode
+            </h2>
+            <div>
+              <p className="mb-2 whitespace-nowrap text-[11px] font-bold text-slate-500">
+                Tanggal penjualan tertinggi
+              </p>
+              {topTrendDays.length ? (
+                <ol className="space-y-1.5 tabular-nums">
+                  {topTrendDays.map((day, index) => (
+                    <li
+                      key={day.day}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/70 bg-slate-50/80 px-3 py-2"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span
+                          className={`min-w-6 shrink-0 text-center text-[10px] tabular-nums ${index === 0 ? 'font-extrabold text-[#1447E6]' : 'font-bold text-[#0F2544]'}`}
+                        >
+                          {String(index + 1).padStart(2, '0')}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="truncate whitespace-nowrap text-xs font-bold text-[#0F2544]">
+                            {new Date(`${day.day}T00:00:00`).toLocaleDateString('id-ID', {
+                              weekday: 'short',
+                              day: 'numeric',
+                              month: 'short',
+                            })}
+                          </p>
+                          <p className="truncate whitespace-nowrap text-[11px] text-slate-500">
+                            {day.transactions} transaksi
+                          </p>
+                        </div>
                       </div>
-                      <div className="text-[11px] text-slate-500 sm:hidden mt-0.5 truncate">
-                        {new Date(sale.occurred_at).toLocaleTimeString('id-ID', {
+                      <span className="shrink-0 whitespace-nowrap text-xs font-extrabold text-[#0F2544]">
+                        {formatRupiah(day.value)}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-4 text-center text-xs text-slate-500">
+                  Belum ada penjualan pada periode ini.
+                </p>
+              )}
+            </div>
+          </section>
+
+          {/* Recent Transactions Card */}
+          <section className="lg:col-span-7 p-3 sm:p-4 bg-white border border-slate-200 rounded-2xl shadow-sm space-y-1">
+            <div className="flex items-center justify-between gap-3 pb-2 border-b border-slate-200">
+              <h2 className="text-sm font-semibold text-slate-900">Transaksi terbaru</h2>
+              <span className="hidden sm:inline text-[11px] text-slate-500">
+                Pilih baris untuk rincian
+              </span>
+            </div>
+
+            <div className="w-full">
+              <table className="w-full table-fixed text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-300 text-xs font-semibold text-slate-600">
+                    <th className="w-[48%] sm:w-[24%] py-2 pr-2">Transaksi</th>
+                    <th className="hidden sm:table-cell sm:w-[20%] py-2 px-2">Waktu</th>
+                    <th className="hidden md:table-cell md:w-[18%] py-2 px-2">Kasir</th>
+                    <th className="w-[19%] sm:w-[14%] py-2 px-1 sm:px-2">Status</th>
+                    <th className="w-[33%] sm:w-[24%] py-2 pl-1 sm:pl-2 text-right">Total</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 text-sm">
+                  {salesPage.items.map((sale) => (
+                    <tr
+                      key={sale.sale_number}
+                      onClick={() => openSalePreview(sale)}
+                      className="hover:bg-slate-50 active:bg-slate-100 cursor-pointer transition-colors"
+                    >
+                      <td className="py-2.5 pr-2 align-top sm:align-middle overflow-hidden">
+                        <div
+                          className="max-w-full truncate font-medium text-slate-900 tabular-nums text-xs sm:text-sm"
+                          title={sale.sale_number}
+                        >
+                          {sale.sale_number}
+                        </div>
+                        <div className="text-[11px] text-slate-500 sm:hidden mt-0.5 truncate">
+                          {new Date(sale.occurred_at).toLocaleTimeString('id-ID', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}{' '}
+                          - {sale.cashier_name}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-2 text-slate-600 whitespace-nowrap tabular-nums hidden sm:table-cell">
+                        {new Date(sale.occurred_at).toLocaleString('id-ID', {
+                          day: '2-digit',
+                          month: 'short',
                           hour: '2-digit',
                           minute: '2-digit',
-                        })}{' '}
-                        - {sale.cashier_name}
-                      </div>
-                    </td>
-                    <td className="py-2.5 px-2 text-slate-600 whitespace-nowrap tabular-nums hidden sm:table-cell">
-                      {new Date(sale.occurred_at).toLocaleString('id-ID', {
-                        day: '2-digit',
-                        month: 'short',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </td>
-                    <td
-                      className="py-2.5 px-2 text-slate-700 whitespace-nowrap truncate hidden md:table-cell"
-                      title={sale.cashier_name}
-                    >
-                      {sale.cashier_name}
-                    </td>
-                    <td className="py-2.5 px-1 sm:px-2 whitespace-nowrap align-top sm:align-middle">
-                      <span className={`text-[11px] sm:text-xs ${getStatusTextStyle(sale.status)}`}>
-                        {sale.status}
-                      </span>
-                    </td>
-                    <td className="py-2.5 pl-1 sm:pl-2 font-semibold text-slate-900 text-right whitespace-nowrap tabular-nums text-xs sm:text-sm align-top sm:align-middle">
-                      {formatRupiah(sale.total_rupiah)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {!data.sales.length && (
-              <p className="text-sm text-slate-400 py-4">Belum ada transaksi pada periode ini.</p>
-            )}
-          </div>
-          {salesPage.pagination}
-        </section>
+                        })}
+                      </td>
+                      <td
+                        className="py-2.5 px-2 text-slate-700 whitespace-nowrap truncate hidden md:table-cell"
+                        title={sale.cashier_name}
+                      >
+                        {sale.cashier_name}
+                      </td>
+                      <td className="py-2.5 px-1 sm:px-2 whitespace-nowrap align-top sm:align-middle">
+                        <span
+                          className={`text-[11px] sm:text-xs ${getStatusTextStyle(sale.status)}`}
+                        >
+                          {sale.status}
+                        </span>
+                      </td>
+                      <td className="py-2.5 pl-1 sm:pl-2 font-semibold text-slate-900 text-right whitespace-nowrap tabular-nums text-xs sm:text-sm align-top sm:align-middle">
+                        {formatRupiah(sale.total_rupiah)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {!data.sales.length && (
+                <p className="text-sm text-slate-400 py-4">Belum ada transaksi pada periode ini.</p>
+              )}
+            </div>
+            {salesPage.pagination}
+          </section>
+        </div>
 
         {/* Low Stock Card */}
-        <section className="p-3 sm:p-4 bg-white border border-slate-300 rounded-xl shadow-xs space-y-1">
+        <section className="p-3 sm:p-4 bg-white border border-slate-200 rounded-2xl shadow-sm space-y-1">
           <div className="flex items-center justify-between gap-3 pb-2 border-b border-slate-200">
             <h2 className="text-sm font-semibold text-slate-900">Stok menipis</h2>
             <span className="hidden sm:inline text-[11px] text-slate-500">
@@ -1066,6 +1898,15 @@ export default function OwnerDashboard() {
             )}
           </div>
           {lowStockPage.pagination}
+        </section>
+
+        {/* Breakdown Lists Grid */}
+        <section className="space-y-3">
+          <h2 className="text-sm font-semibold text-slate-900">Rincian penjualan</h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
+            {renderBreakdown('categories', 'Kategori', data.byCategory)}
+            {renderBreakdown('cashiers', 'Kasir', data.byCashier)}
+          </div>
         </section>
       </div>
 

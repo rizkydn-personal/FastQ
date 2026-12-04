@@ -618,7 +618,7 @@
                     <th class="px-4 py-3">Harga Jual</th>
                     <th class="px-4 py-3">Modal</th>
                     <th class="px-4 py-3">Stok</th>
-                    <th class="px-5 py-3 text-right">Aksi</th>
+                    <th id="produkActionHeader" class="px-5 py-3 text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody id="produkTableBody" class="divide-y divide-slate-100 tabular-nums">
@@ -4207,15 +4207,6 @@
         });
         if (!canManageUsers && currentPage === 'pengguna') navigateTo('kasir');
         if (!canManageOutlets && currentPage === 'outlet') navigateTo('kasir');
-        if (isOwner && currentPage === 'outlet' && !ownerManagedOutlets) {
-          void loadOwnerOutlets()
-            .then(() => {
-              if (currentPage === 'outlet') renderOutletPage();
-            })
-            .catch((error) =>
-              showToast(error.message || 'Daftar outlet milik Owner tidak dapat dimuat.'),
-            );
-        }
       }
 
       function navigateTo(page) {
@@ -4258,16 +4249,23 @@
         if (page === 'outlet') {
           renderOutletPage();
           if (snapshot?.role === 'Pemilik') {
-            void loadOwnerOutlets()
+            void loadOwnerOutlets(true)
               .then(() => {
                 if (currentPage === 'outlet') renderOutletPage();
               })
               .catch((error) =>
                 showToast(error.message || 'Daftar outlet milik Owner tidak dapat dimuat.'),
               );
+          } else if (snapshot?.role === 'Admin' && navigator.onLine) {
+            void PosRuntime.getAccessibleOutlets().catch((error) =>
+              showToast(error.message || 'Daftar outlet tidak dapat dimuat.'),
+            );
           }
         }
-        if (page === 'pengguna') renderUsersPage();
+        if (page === 'pengguna') {
+          renderUsersPage();
+          if (navigator.onLine) void PosRuntime?.refreshAccounts();
+        }
         if (page === 'profil') {
           renderProfilePage(PosRuntime?.getStateSnapshot());
           void PosRuntime?.loadProfile().catch((error) => {
@@ -5040,6 +5038,10 @@
         const canViewStockHistory = ['Pemilik', 'Admin', 'Manajer'].includes(
           window.PosRuntime?.getStateSnapshot?.().role,
         );
+        const canViewProductActions = canManageProducts || canViewStockHistory;
+        document
+          .getElementById('produkActionHeader')
+          ?.classList.toggle('hidden', !canViewProductActions);
         document
           .getElementById('btnStockHistory')
           ?.classList.toggle('hidden', !canViewStockHistory);
@@ -5090,7 +5092,7 @@
         if (tbody) {
           tbody.innerHTML =
             filtered.length === 0
-              ? `<tr><td colspan="8" class="px-5 py-8 text-center text-xs text-slate-400">Tidak ada produk yang cocok.</td></tr>`
+              ? `<tr><td colspan="${canViewProductActions ? 8 : 7}" class="px-5 py-8 text-center text-xs text-slate-400">Tidak ada produk yang cocok.</td></tr>`
               : filtered
                   .map(
                     (p) => `
@@ -5113,10 +5115,14 @@
                 <td class="px-4 py-3 text-xs font-bold text-[#1447E6] whitespace-nowrap">${formatRupiah(p.price)}</td>
                 <td class="px-4 py-3 text-xs text-slate-500 whitespace-nowrap">${formatRupiah(p.cost || 0)}</td>
                 <td class="px-4 py-3 text-xs font-semibold ${p.stock < 0 ? 'text-red-600' : p.stock <= 12 ? 'text-amber-600' : 'text-slate-700'} whitespace-nowrap">${p.stock} pcs</td>
-                <td class="px-5 py-3 text-right whitespace-nowrap">
+                ${
+                  canViewProductActions
+                    ? `<td class="px-5 py-3 text-right whitespace-nowrap">
                   ${canViewStockHistory ? `<button type="button" onclick="openStockHistory('${p.id}')" class="mr-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-[#0F2544]">Riwayat</button>` : ''}
                   ${canManageProducts ? `<button type="button" onclick="openProductModal('${p.id}')" class="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-[#0F2544]">Ubah</button>` : ''}
-                </td>
+                </td>`
+                    : ''
+                }
               </tr>
             `,
                   )
@@ -5695,7 +5701,8 @@
           window.PosRuntime?.getStateSnapshot().salesHasMore &&
           requiredRows > transactions.length
         ) {
-          void window.PosRuntime.loadSalesHistory().then(() => {
+          void window.PosRuntime.loadSalesHistory().then((loaded) => {
+            if (!loaded) return;
             trxPage = nextPage;
             renderReportsPage();
           });
@@ -7069,7 +7076,7 @@
         }
       }
 
-      async function loadOwnerOutlets() {
+      async function loadOwnerOutlets(forceRefresh = false) {
         const snapshot = PosRuntime?.getStateSnapshot();
         const ownerId = snapshot?.role === 'Pemilik' ? snapshot.user?.id : null;
         if (!ownerId) throw new Error('Hanya Pemilik yang dapat memuat daftar outlet.');
@@ -7079,7 +7086,8 @@
           ownerOutletsRequest = null;
           ownerOutletsRequestOwnerId = null;
         }
-        if (ownerManagedOutlets) return ownerManagedOutlets;
+        if (ownerManagedOutlets && !forceRefresh) return ownerManagedOutlets;
+        if (!navigator.onLine) return ownerManagedOutlets || snapshot.outlets || [];
         if (!ownerOutletsRequest || ownerOutletsRequestOwnerId !== ownerId) {
           ownerOutletsRequestOwnerId = ownerId;
           const request = PosRuntime.getOwnedOutlets()

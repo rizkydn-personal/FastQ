@@ -434,6 +434,28 @@ test('only Owners or Admins viewing Kasir accounts can open outlet access settin
   assert.match(posPageSource, /snapshot\.role === 'Admin' && user\.role === 'Kasir'/);
   assert.match(posPageSource, /userOutletAccessButton'\)\.hidden = !canEditOutletAccess/);
 });
+test('user management actions stay hidden in cash and shift previews', () => {
+  assert.match(
+    posPageSource,
+    /id="userPreviewActions" class="!hidden grid grid-cols-2 gap-2" hidden/,
+  );
+  assert.match(
+    posPageSource,
+    /function setUserPreviewActionsVisible\(visible\)[\s\S]*?actions\.hidden = !visible;[\s\S]*?actions\.classList\.toggle\('!hidden', !visible\)/,
+  );
+  assert.match(
+    posPageSource,
+    /function openCashLogPreview\(index\)[\s\S]*?setUserPreviewActionsVisible\(false\)/,
+  );
+  assert.match(
+    posPageSource,
+    /function openShiftHistPreview\(shiftId\)[\s\S]*?setUserPreviewActionsVisible\(false\)/,
+  );
+  assert.match(
+    posPageSource,
+    /function openUserPreview\(userId\)[\s\S]*?setUserPreviewActionsVisible\(true\)/,
+  );
+});
 test('cash approval capability follows the shared role policy', async () => {
   for (const [role, expected] of [
     ['Pemilik', true],

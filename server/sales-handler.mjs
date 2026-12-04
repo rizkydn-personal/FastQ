@@ -41,10 +41,13 @@ export function createSalesHandler({ pool, activeSession, json, isUuid }) {
       });
 
     const page = await pool.query(
-      `SELECT s.id,s.outlet_id,s.shift_id,s.customer_id,c.name AS customer_name,s.cashier_name,o.timezone,
+      `SELECT s.id,s.outlet_id,s.shift_id,sh.metadata->>'shiftName' AS shift_name,
+              s.customer_id,c.name AS customer_name,s.cashier_name,o.timezone,
               s.sale_number,s.status,s.subtotal_rupiah,s.discount_rupiah,s.tax_rupiah,s.service_rupiah,
               s.total_rupiah,s.occurred_at,s.metadata
-       FROM sales s JOIN outlets o ON o.id=s.outlet_id LEFT JOIN customers c ON c.id=s.customer_id
+       FROM sales s JOIN outlets o ON o.id=s.outlet_id
+       LEFT JOIN shifts sh ON sh.id=s.shift_id AND sh.outlet_id=s.outlet_id
+       LEFT JOIN customers c ON c.id=s.customer_id
        WHERE s.outlet_id=$1
          AND ($6::uuid IS NULL OR s.id=$6)
          AND ($2::timestamptz IS NULL OR (s.occurred_at,s.id)<($2::timestamptz,$3::uuid))
@@ -107,6 +110,7 @@ export function createSalesHandler({ pool, activeSession, json, isUuid }) {
         number: sale.sale_number,
         outletId: sale.outlet_id,
         shiftId: sale.shift_id,
+        shiftName: sale.shift_name || null,
         customerId: sale.customer_id,
         customerName: sale.customer_name || 'Umum',
         cashier: sale.cashier_name,

@@ -193,7 +193,8 @@
               <button
                 onclick="navigateTo('outlet')"
                 data-nav="outlet"
-                class="nav-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] font-medium text-slate-600 hover:bg-slate-50 hover:text-[#0F2544] transition-all whitespace-nowrap"
+                data-outlet-management-only
+                class="nav-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] font-medium text-slate-600 hover:bg-slate-50 hover:text-[#0F2544] transition-all whitespace-nowrap hidden"
               >
                 <i class="ph-duotone ph-buildings text-[19px] shrink-0"></i>
                 <span>Outlet</span>
@@ -461,6 +462,8 @@
               </button>
               <button
                 onclick="openProductImportModal()"
+                data-admin-only
+                hidden
                 title="Impor Excel"
                 aria-label="Impor Excel"
                 class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-[#0F2544] transition-colors whitespace-nowrap"
@@ -483,6 +486,8 @@
               </button>
               <button
                 onclick="openProductModal()"
+                data-admin-only
+                hidden
                 title="Tambah produk"
                 aria-label="Tambah produk"
                 class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1447E6] hover:bg-blue-700 text-xs font-bold text-white shadow-sm transition-colors whitespace-nowrap"
@@ -1351,6 +1356,19 @@
                   <i class="ph-bold ph-x text-[11px]"></i>
                 </button>
               </div>
+
+              <section
+                id="discountApprovalSection"
+                class="hidden rounded-xl border border-amber-200 bg-amber-50/60 p-3"
+              >
+                <div class="mb-2">
+                  <h3 class="text-xs font-extrabold text-[#0F2544]">Persetujuan diskon</h3>
+                  <p class="mt-0.5 text-[11px] text-slate-500">
+                    Diskon yang belum disetujui tidak mengurangi kas yang diharapkan.
+                  </p>
+                </div>
+                <div id="discountApprovalList" class="divide-y divide-amber-100"></div>
+              </section>
 
               <div
                 class="hidden 2xl:grid 2xl:grid-cols-12 px-3 py-2 rounded-xl bg-slate-50 text-[10px] font-bold uppercase tracking-[0.06em] text-slate-500 whitespace-nowrap"
@@ -3888,6 +3906,8 @@
       }
 
       function openProductImportModal() {
+        if (!canManageProductCatalog())
+          return showToast('Hanya Admin yang dapat mengimpor produk.');
         document.getElementById('productImportFile').value = '';
         document.getElementById('productImportStatus').textContent = '';
         document.getElementById('productImportModal').classList.remove('hidden');
@@ -4154,8 +4174,17 @@
         return snapshot?.authenticated && ['Pemilik', 'Admin'].includes(snapshot.role);
       }
 
+      function canManageProductCatalog(snapshot = PosRuntime?.getStateSnapshot()) {
+        return snapshot?.authenticated && snapshot.role === 'Admin';
+      }
+
+      function canRefundTransactions(snapshot = PosRuntime?.getStateSnapshot()) {
+        return snapshot?.authenticated && snapshot.role === 'Admin';
+      }
+
       function updateUserManagementNavigation(snapshot = PosRuntime?.getStateSnapshot()) {
         const canManageUsers = canManageUserPage(snapshot);
+        const canManageOutlets = canManageUsers;
         const isOwner = snapshot?.authenticated && snapshot.role === 'Pemilik';
         const ownerId = isOwner ? snapshot.user.id : null;
         if (ownerManagedOutletsOwnerId !== ownerId) {
@@ -4167,6 +4196,9 @@
         document.querySelectorAll('[data-user-management-only]').forEach((item) => {
           item.classList.toggle('hidden', !canManageUsers);
         });
+        document.querySelectorAll('[data-outlet-management-only]').forEach((item) => {
+          item.classList.toggle('hidden', !canManageOutlets);
+        });
         document.querySelectorAll('[data-owner-only]').forEach((item) => {
           item.hidden = !isOwner;
         });
@@ -4174,6 +4206,7 @@
           item.hidden = !snapshot?.authenticated || snapshot.role !== 'Admin';
         });
         if (!canManageUsers && currentPage === 'pengguna') navigateTo('kasir');
+        if (!canManageOutlets && currentPage === 'outlet') navigateTo('kasir');
         if (isOwner && currentPage === 'outlet' && !ownerManagedOutlets) {
           void loadOwnerOutlets()
             .then(() => {
@@ -4187,7 +4220,7 @@
 
       function navigateTo(page) {
         const snapshot = PosRuntime?.getStateSnapshot();
-        if (page === 'pengguna' && !canManageUserPage(snapshot)) page = 'kasir';
+        if (['pengguna', 'outlet'].includes(page) && !canManageUserPage(snapshot)) page = 'kasir';
         currentPage = page;
         closeAllCustomDropdowns();
         document.body.classList.toggle('viewport-locked', page === 'kasir' || page === 'produk');
@@ -4622,8 +4655,7 @@
         selectedItemDiscount = { productId, variantId };
         document.getElementById('itemDiscountProductName').textContent = item.name || product.name;
         const input = document.getElementById('itemDiscountAmountInput');
-        input.value = String(item.itemDiscount || 0);
-        formatGroupedNumber(input);
+        setGroupedNumberValue(input, item.itemDiscount || 0);
         document.getElementById('itemDiscountModal').classList.remove('hidden');
         input.focus();
         input.select();
@@ -4807,7 +4839,10 @@
                 return `
               <div class="py-3 space-y-2 tabular-nums">
                 <div class="flex items-center justify-between gap-2">
-                  <p class="text-xs font-semibold text-[#0F2544] truncate whitespace-nowrap">${item.name || p.name}</p>
+                  <div class="min-w-0">
+                    <p class="text-xs font-semibold text-[#0F2544] truncate whitespace-nowrap">${item.name || p.name}</p>
+                    ${item.itemDiscount > 0 ? `<p class="mt-0.5 text-[10px] font-semibold text-emerald-700">Diskon produk: -${formatRupiah(item.itemDiscount)}</p>` : ''}
+                  </div>
                   <span class="text-xs font-bold text-[#0F2544] whitespace-nowrap">${formatRupiah(lineTotal)}</span>
                 </div>
                 <div class="flex items-center justify-between gap-2">
@@ -4871,7 +4906,10 @@
               return `
             <div class="py-2.5 space-y-2">
               <div class="flex items-center justify-between gap-2">
-                <p class="text-xs font-bold text-[#0F2544] truncate whitespace-nowrap">${item.name || p.name}</p>
+                <div class="min-w-0">
+                  <p class="text-xs font-bold text-[#0F2544] truncate whitespace-nowrap">${item.name || p.name}</p>
+                  ${item.itemDiscount > 0 ? `<p class="mt-0.5 text-[10px] font-semibold text-emerald-700">Diskon produk: -${formatRupiah(item.itemDiscount)}</p>` : ''}
+                </div>
                 <span class="text-xs font-bold text-[#0F2544] whitespace-nowrap">${formatRupiah(lineTotal)}</span>
               </div>
               <div class="flex items-center gap-1.5">
@@ -4906,14 +4944,18 @@
           return;
         }
         const input = document.getElementById('discountAmountInput');
-        input.value = globalDiscount;
-        formatGroupedNumber(input);
+        setGroupedNumberValue(input, globalDiscount);
         document.getElementById('discountModal')?.classList.remove('hidden');
       }
 
       function applyDiscount() {
-        globalDiscount = Math.max(0, getNumericInputValue('discountAmountInput'));
-        window.PosRuntime?.changeDiscount('amount', globalDiscount);
+        const discount = Math.max(0, getNumericInputValue('discountAmountInput'));
+        if (window.PosRuntime?.ready) {
+          if (window.PosRuntime.changeDiscount('amount', discount) !== true) return;
+          globalDiscount = window.PosRuntime.getStateSnapshot().globalDiscount;
+        } else {
+          globalDiscount = discount;
+        }
         closeModal('discountModal');
         updateAllCartUI();
         showToast('Diskon diterapkan');
@@ -4942,7 +4984,7 @@
         }
         const total = calculateCartTotal();
         document.getElementById('checkoutBillText').textContent = formatRupiah(total);
-        document.getElementById('cashReceivedInput').value = total;
+        setGroupedNumberValue(document.getElementById('cashReceivedInput'), total);
         updateChangeDisplay();
         document.getElementById('checkoutModal')?.classList.remove('hidden');
       }
@@ -4951,12 +4993,7 @@
         const total = calculateCartTotal();
         const input = document.getElementById('cashReceivedInput');
         if (!input) return;
-        if (val === 'exact') {
-          input.value = total;
-        } else {
-          input.value = Number(val || 0);
-        }
-        formatGroupedNumber(input);
+        setGroupedNumberValue(input, val === 'exact' ? total : Number(val || 0));
         updateChangeDisplay();
       }
 
@@ -4999,6 +5036,7 @@
         const search = (document.getElementById('produkSearch')?.value || '').toLowerCase();
         const catFilter = document.getElementById('produkCategoryFilter')?.value || 'all';
         const stockOrder = document.getElementById('produkStockFilter')?.value || 'default';
+        const canManageProducts = canManageProductCatalog();
         const canViewStockHistory = ['Pemilik', 'Admin', 'Manajer'].includes(
           window.PosRuntime?.getStateSnapshot?.().role,
         );
@@ -5040,7 +5078,7 @@
                 <div class="flex items-center gap-2 shrink-0">
                   <span class="text-xs font-extrabold text-[#1447E6] whitespace-nowrap">${formatRupiah(p.price)}</span>
                   ${canViewStockHistory ? `<button type="button" onclick="openStockHistory('${p.id}')" class="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold text-[#0F2544] whitespace-nowrap">Riwayat</button>` : ''}
-                  <button type="button" onclick="openProductModal('${p.id}')" class="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-[#0F2544] whitespace-nowrap">Ubah</button>
+                  ${canManageProducts ? `<button type="button" onclick="openProductModal('${p.id}')" class="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-[#0F2544] whitespace-nowrap">Ubah</button>` : ''}
                 </div>
               </div>
             `,
@@ -5069,13 +5107,15 @@
                 <td class="px-4 py-3 text-xs text-slate-500">
                   <span class="block max-w-full truncate whitespace-nowrap" title="${escapeHtml(p.barcode || '')}">${escapeHtml(p.barcode || '—')}</span>
                 </td>
-                <td class="px-4 py-3 text-xs text-slate-600 whitespace-normal break-words" title="${escapeHtml(p.category)}">${escapeHtml(p.category)}</td>
+                <td class="px-4 py-3 text-xs text-slate-600">
+                  <span class="block max-w-full truncate whitespace-nowrap" title="${escapeHtml(p.category)}">${escapeHtml(p.category)}</span>
+                </td>
                 <td class="px-4 py-3 text-xs font-bold text-[#1447E6] whitespace-nowrap">${formatRupiah(p.price)}</td>
                 <td class="px-4 py-3 text-xs text-slate-500 whitespace-nowrap">${formatRupiah(p.cost || 0)}</td>
                 <td class="px-4 py-3 text-xs font-semibold ${p.stock < 0 ? 'text-red-600' : p.stock <= 12 ? 'text-amber-600' : 'text-slate-700'} whitespace-nowrap">${p.stock} pcs</td>
                 <td class="px-5 py-3 text-right whitespace-nowrap">
                   ${canViewStockHistory ? `<button type="button" onclick="openStockHistory('${p.id}')" class="mr-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-[#0F2544]">Riwayat</button>` : ''}
-                  <button type="button" onclick="openProductModal('${p.id}')" class="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-[#0F2544]">Ubah</button>
+                  ${canManageProducts ? `<button type="button" onclick="openProductModal('${p.id}')" class="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-[#0F2544]">Ubah</button>` : ''}
                 </td>
               </tr>
             `,
@@ -5229,6 +5269,7 @@
       }
 
       function openProductModal(id = null) {
+        if (!canManageProductCatalog()) return showToast('Hanya Admin yang dapat mengubah produk.');
         editingProductId = id;
         const p = id ? products.find((item) => item.id === id) : null;
         document.getElementById('productModalTitle').textContent = p
@@ -5241,9 +5282,9 @@
         syncCategoryDropdowns();
         toggleNewCategoryInput(false);
         selectCustomDropdown('prodFormCategory', catVal, catVal);
-        document.getElementById('prodFormPrice').value = p ? p.price : 10000;
-        document.getElementById('prodFormCost').value = p ? p.cost : 5000;
-        document.getElementById('prodFormStock').value = p ? p.stock : 20;
+        setGroupedNumberValue(document.getElementById('prodFormPrice'), p ? p.price : 10000);
+        setGroupedNumberValue(document.getElementById('prodFormCost'), p ? p.cost : 5000);
+        setGroupedNumberValue(document.getElementById('prodFormStock'), p ? p.stock : 20);
         document.getElementById('prodFormIcon').value = productIconFor(p?.icon).key;
         document.getElementById('prodFormImageId').value = p?.imageId || '';
         document.getElementById('prodFormImageStatus').textContent = '';
@@ -5251,9 +5292,6 @@
         renderProductIconOptions();
         setProductImagePreview(p?.imageId || '');
         setProductVisualTab(p?.imageId ? 'image' : 'icon');
-        ['prodFormPrice', 'prodFormCost', 'prodFormStock'].forEach((id) =>
-          formatGroupedNumber(document.getElementById(id)),
-        );
         document.getElementById('productModal')?.classList.remove('hidden');
       }
 
@@ -5464,7 +5502,8 @@
         topSellingProducts.forEach((product, index) => {
           const color = colors[index] || colors[colors.length - 1];
           const row = document.createElement('li');
-          row.className = 'grid grid-cols-[24px_32px_minmax(0,1fr)] items-center gap-2 py-1.5';
+          row.className =
+            'grid grid-cols-[24px_32px_minmax(0,1fr)] items-center gap-2 rounded-lg px-1 py-1.5 transition-colors';
           const rank = document.createElement('span');
           rank.className = 'text-center text-[11px] font-semibold text-slate-600 tabular-nums';
           rank.textContent = String(index + 1);
@@ -5539,6 +5578,7 @@
               '%'
             : '#— | 0%';
         activeTopProductIndex = topSellingProducts.length ? 0 : -1;
+        syncTopProductListSelection(activeTopProductIndex);
         const pagination = document.getElementById('topProductPagination');
         if (pagination) pagination.textContent = `1 dari ${topSellingProducts.length || 1}`;
       }
@@ -5580,6 +5620,7 @@
       function syncTopProductDetails(index) {
         const product = topSellingProducts[index];
         if (!product) return;
+        syncTopProductListSelection(index);
         const share = totalTopProductUnits
           ? ((product.units / totalTopProductUnits) * 100).toFixed(1)
           : '0.0';
@@ -5588,6 +5629,16 @@
         const pagination = document.getElementById('topProductPagination');
         if (pagination) pagination.textContent = `${index + 1} dari ${topSellingProducts.length}`;
         updateTopProductDonut();
+      }
+
+      function syncTopProductListSelection(index) {
+        document.querySelectorAll('#topProductsList > li').forEach((row, rowIndex) => {
+          const active = rowIndex === index;
+          row.classList.toggle('bg-blue-50/90', active);
+          row.classList.toggle('ring-1', active);
+          row.classList.toggle('ring-blue-600/10', active);
+          row.setAttribute('aria-current', active ? 'true' : 'false');
+        });
       }
 
       function stepTopProduct(direction) {
@@ -5624,6 +5675,7 @@
       }
 
       function refundTransaction(index) {
+        if (!canRefundTransactions()) return showToast('Refund hanya dapat diproses oleh Admin.');
         const t = transactions[index];
         if (!t) return;
         if (window.PosRuntime?.ready) {
@@ -5682,8 +5734,11 @@
         renderReportsPage();
       }
 
-      async function openTransactionDetails(index) {
-        let t = transactions[index];
+      async function openTransactionDetails(transactionOrIndex) {
+        let t =
+          typeof transactionOrIndex === 'number'
+            ? transactions[transactionOrIndex]
+            : transactionOrIndex;
         if (!t) return;
         if (window.PosRuntime?.ready) {
           try {
@@ -5693,10 +5748,17 @@
             return;
           }
         }
-        document.getElementById('detailTrxId').textContent = t.id;
+        const snapshot = window.PosRuntime?.getStateSnapshot?.();
+        const shift =
+          snapshot?.shifts?.find((item) => item.id === t.shiftId) ||
+          (snapshot?.activeShift?.id === t.shiftId ? snapshot.activeShift : null);
+        const paymentMethods = [
+          ...new Set((t.payments || []).map((payment) => payment.method).filter(Boolean)),
+        ].join(' + ');
+        document.getElementById('detailTrxId').textContent = t.number || t.id || '—';
         document.getElementById('detailTrxTime').textContent = t.time;
         document.getElementById('detailTrxMeta').textContent =
-          `${t.cashier} • ${t.method} (${t.status})`;
+          `${t.cashier || '—'} • ${t.method || paymentMethods || '—'} (${t.status || '—'})`;
         const row = (label, value, extra = '') => {
           const wrap = document.createElement('div');
           wrap.className = 'flex items-start justify-between gap-3';
@@ -5711,7 +5773,10 @@
         };
         const context = document.getElementById('detailTrxContext');
         context.replaceChildren();
-        context.append(row('Pelanggan', t.customerName || 'Umum'), row('Shift', t.shiftId || '—'));
+        context.append(
+          row('Pelanggan', t.customerName || 'Umum'),
+          row('Shift', t.shiftName || shift?.shiftName || (t.shiftId ? 'Shift' : '—')),
+        );
         const itemList = document.getElementById('detailTrxItems');
         itemList.replaceChildren();
         for (const item of t.items || []) {
@@ -6108,6 +6173,8 @@
       }
 
       function renderReportsPage() {
+        renderDiscountApprovalRequests();
+        const canRefund = canRefundTransactions();
         const period = document.getElementById('laporanPeriodSelect')?.value || 'Bulan ini',
           now = new Date();
         const { start: periodStart, end: periodEnd } = getReportPeriodRange(period, now);
@@ -6266,7 +6333,7 @@
                   <span class="hidden 2xl:inline text-[11px] font-semibold ${isRefunded ? 'text-red-600' : 'text-[#1447E6]'} whitespace-nowrap">${escapeHtml(t.status || 'Lunas')}</span>
                   ${t.stockConflict ? '<span class="text-[10px] font-bold text-red-700 whitespace-nowrap">Konflik stok</span>' : ''}
                   <span class="text-xs font-extrabold text-[#0F2544] whitespace-nowrap">${formatRupiah(t.total)}</span>
-                  <button onclick="event.stopPropagation(); refundTransaction(${realIndex})" ${isRefunded ? 'disabled' : ''} class="px-2.5 py-1 rounded-lg border border-red-200/80 bg-white hover:bg-red-50 disabled:opacity-40 text-[11px] font-semibold text-red-600 transition-colors whitespace-nowrap">Refund</button>
+                  ${canRefund ? `<button onclick="event.stopPropagation(); refundTransaction(${realIndex})" ${isRefunded ? 'disabled' : ''} class="px-2.5 py-1 rounded-lg border border-red-200/80 bg-white hover:bg-red-50 disabled:opacity-40 text-[11px] font-semibold text-red-600 transition-colors whitespace-nowrap">Refund</button>` : ''}
                 </div>
               </div>
             </div>
@@ -6354,6 +6421,87 @@
           document.getElementById('btnForecastPrev').disabled = forecastPage <= 1;
           document.getElementById('btnForecastNext').disabled = forecastPage >= totalForecastPages;
         }
+      }
+
+      function renderDiscountApprovalRequests() {
+        const section = document.getElementById('discountApprovalSection');
+        const list = document.getElementById('discountApprovalList');
+        if (!section || !list) return;
+        const snapshot = window.PosRuntime?.getStateSnapshot?.();
+        const canApprove = snapshot?.canApproveDiscounts === true;
+        section.classList.toggle('hidden', !canApprove);
+        if (!canApprove) return;
+        const requests = (snapshot.discountRequests || []).filter(
+          (request) => request.saleId && request.approvalStatus === 'pending',
+        );
+        if (!requests.length) {
+          list.innerHTML =
+            '<p class="py-2 text-[11px] font-medium text-slate-500">Tidak ada diskon yang menunggu persetujuan.</p>';
+          return;
+        }
+        list.innerHTML = requests
+          .map((request) => {
+            const baseAmount = Number(request.baseAmount) || 0;
+            const amount =
+              request.scope === 'sale'
+                ? Number(request.value) || 0
+                : request.kind === 'percent'
+                  ? Math.round((baseAmount * (Number(request.value) || 0)) / 100)
+                  : Math.min(baseAmount, Number(request.value) || 0);
+            const kind =
+              request.scope === 'sale'
+                ? 'Diskon seluruh transaksi'
+                : `Diskon item ${request.productName || ''}`.trim();
+            const time = request.requestedAt || request.at;
+            const timeLabel = Number.isFinite(Date.parse(time || ''))
+              ? new Date(time).toLocaleString('id-ID')
+              : 'Waktu tidak tersedia';
+            return `
+              <div class="flex flex-col gap-2 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+                <div class="min-w-0">
+                  <p class="truncate text-xs font-bold text-[#0F2544]">${escapeHtml(request.saleNumber || request.saleId)}</p>
+                  <p class="truncate text-[11px] text-slate-600">${escapeHtml(kind)} - ${formatRupiah(amount)}</p>
+                  <p class="truncate text-[10px] text-slate-400">${escapeHtml(request.requestedByName || request.cashier || 'Kasir')} - ${escapeHtml(timeLabel)}</p>
+                </div>
+                <div class="flex shrink-0 gap-2">
+                  <button type="button" onclick="openDiscountRequestDetails('${escapeHtml(request.id)}')" class="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-bold text-[#0F2544] hover:bg-slate-50">Detail</button>
+                  <button type="button" onclick="decideDiscountRequest('${escapeHtml(request.id)}','approve')" class="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700">Setujui</button>
+                  <button type="button" onclick="decideDiscountRequest('${escapeHtml(request.id)}','reject')" class="rounded-lg border border-red-200 bg-white px-3 py-1.5 text-[11px] font-bold text-red-600 hover:bg-red-50">Tolak</button>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+      }
+
+      function openDiscountRequestDetails(requestId) {
+        const request = window.PosRuntime?.getStateSnapshot?.()?.discountRequests?.find(
+          (item) => item.id === requestId,
+        );
+        if (!request?.saleId) {
+          showToast('Detail transaksi tidak tersedia.');
+          return;
+        }
+        const index = transactions.findIndex(
+          (transaction) =>
+            transaction.saleId === request.saleId ||
+            transaction.id === request.saleId ||
+            transaction.id === request.saleNumber,
+        );
+        void openTransactionDetails(
+          index >= 0
+            ? index
+            : {
+                id: request.saleId,
+                saleId: request.saleId,
+                number: request.saleNumber || request.saleId,
+              },
+        );
+      }
+
+      function decideDiscountRequest(requestId, action) {
+        if (window.PosRuntime?.decideDiscountRequest(requestId, action) !== true) return;
+        showToast(action === 'approve' ? 'Diskon disetujui.' : 'Diskon ditolak.');
       }
 
       // --- SHIFT & KAS PAGE ---
@@ -6457,7 +6605,9 @@
       }
 
       function renderShiftPage() {
-        const activeShift = window.PosRuntime?.getStateSnapshot?.().activeShift;
+        const snapshot = window.PosRuntime?.getStateSnapshot?.();
+        const activeShift = snapshot?.activeShift;
+        const canApproveCashMovements = snapshot?.canApproveCashMovements === true;
         const expectedCash = activeShift ? getExpectedCashTotal() : null;
         const statusEl = document.getElementById('activeShiftStatusText');
         if (statusEl)
@@ -6514,7 +6664,7 @@
               </div>
               <div class="flex items-center gap-1.5 shrink-0" onclick="event.stopPropagation()">
                 ${
-                  isPending
+                  isPending && canApproveCashMovements
                     ? `
                   <button type="button" onclick="updateCashLogStatus(${realIdx}, 'reject')" class="px-2 py-1 rounded-lg border border-red-200/80 bg-white hover:bg-red-50 text-[11px] font-semibold text-red-600 transition-colors whitespace-nowrap">Tolak</button>
                   <button type="button" onclick="updateCashLogStatus(${realIdx}, 'approve')" class="px-2 py-1 rounded-lg bg-[#1447E6] hover:bg-blue-700 text-[11px] font-bold text-white transition-colors whitespace-nowrap">Setujui</button>
@@ -6613,8 +6763,7 @@
         }
         const expected = getExpectedCashTotal();
         document.getElementById('closeShiftSystemText').textContent = formatRupiah(expected);
-        document.getElementById('closeShiftActualInput').value = expected;
-        formatGroupedNumber(document.getElementById('closeShiftActualInput'));
+        setGroupedNumberValue(document.getElementById('closeShiftActualInput'), expected);
         updateCloseShiftDifference();
         document.getElementById('closeShiftModal')?.classList.remove('hidden');
       }
@@ -8010,6 +8159,11 @@
         }
         input.setSelectionRange(position, position);
       }
+      function setGroupedNumberValue(input, value) {
+        if (!input) return;
+        input.value = String(value ?? '');
+        formatGroupedNumber(input);
+      }
       function bindNumberFormatting(root = document) {
         root.querySelectorAll('input[data-number-format]').forEach((input) => {
           if (input.dataset.numberBound) return;
@@ -8376,15 +8530,13 @@
                 const total = PosRuntime.getCartTotals().total;
                 document.getElementById('checkoutBillText').textContent = formatRupiah(total);
                 const received = document.getElementById('cashReceivedInput');
-                received.value = total;
-                formatGroupedNumber(received);
+                setGroupedNumberValue(received, total);
                 updateChangeDisplay();
                 document.getElementById('checkoutModal').classList.remove('hidden');
               },
               discount: () => {
                 const input = document.getElementById('discountAmountInput');
-                input.value = PosRuntime.getStateSnapshot().globalDiscount || 0;
-                formatGroupedNumber(input);
+                setGroupedNumberValue(input, PosRuntime.getStateSnapshot().globalDiscount || 0);
                 document.getElementById('discountModal').classList.remove('hidden');
               },
               cash: (type) => {
@@ -8426,7 +8578,7 @@
             if (PosRuntime.getStateSnapshot().authenticated) {
               void PosRuntime.synchronize();
               if (currentPage === 'laporan') void PosRuntime.refreshSalesHistory();
-            } else showPosLogin('Sesi berakhir. Masuk kembali untuk melanjutkan.');
+            }
           }, 15000);
         } catch (error) {
           showPosLoadError(error);

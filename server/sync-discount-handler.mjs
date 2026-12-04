@@ -1,24 +1,34 @@
 export async function applyDiscountEvent({ client, event, scope, actor, deviceId, isUuid }) {
   if (event.type === 'discount.request') {
     const request = event.payload;
+    const saleLevelRequest = request.scope === 'sale';
     if (
       actor.role !== 'Kasir' ||
       !isUuid(request.id) ||
       !isUuid(request.shiftId) ||
       !isUuid(request.saleId) ||
-      !isUuid(request.productId) ||
-      (request.variantId != null && !isUuid(request.variantId)) ||
       request.requestedById !== actor.id ||
       request.requestDeviceId !== deviceId ||
       request.approvalStatus !== 'pending' ||
-      !['percent', 'amount'].includes(request.kind) ||
-      !Number.isFinite(request.value) ||
-      request.value <= 0 ||
-      (request.kind === 'percent' && request.value > 100) ||
-      (request.kind === 'amount' && !Number.isSafeInteger(request.value))
+      (request.scope != null && !saleLevelRequest) ||
+      (saleLevelRequest
+        ? request.kind !== 'amount' ||
+          !Number.isSafeInteger(request.value) ||
+          !Number.isSafeInteger(request.baseAmount) ||
+          request.baseAmount <= 0 ||
+          request.value <= 0 ||
+          request.value > request.baseAmount
+        : !isUuid(request.productId) ||
+          (request.variantId != null && !isUuid(request.variantId)) ||
+          !['percent', 'amount'].includes(request.kind) ||
+          !Number.isFinite(request.value) ||
+          request.value <= 0 ||
+          (request.kind === 'percent' && request.value > 100) ||
+          (request.kind === 'amount' && !Number.isSafeInteger(request.value)))
     ) {
       throw Object.assign(new Error('Permintaan diskon tidak valid.'), { status: 400 });
     }
+    let matchingItem;
     const shift = await client.query(
       'SELECT closed_at FROM shifts WHERE id=$1 AND outlet_id=$2 FOR UPDATE',
       [request.shiftId, scope],
@@ -32,7 +42,7 @@ export async function applyDiscountEvent({ client, event, scope, actor, deviceId
         status: 409,
       });
     const sale = await client.query(
-      'SELECT shift_id,status FROM sales WHERE id=$1 AND outlet_id=$2 FOR UPDATE',
+      'SELECT shift_id,status,subtotal_rupiah,discount_rupiah FROM sales WHERE id=$1 AND outlet_id=$2 FOR UPDATE',
       [request.saleId, scope],
     );
     if (!sale.rowCount)
@@ -49,38 +59,59 @@ export async function applyDiscountEvent({ client, event, scope, actor, deviceId
         ),
         { status: 409 },
       );
-    }
-    const saleItems = await client.query(
-      `SELECT product_name,quantity::text AS quantity,unit_price_rupiah::text AS unit_price_rupiah,discount_rupiah::text AS discount_rupiah
-     FROM sale_items WHERE sale_id=$1 AND product_id=$2 AND variant_id IS NOT DISTINCT FROM $3::uuid`,
-      [request.saleId, request.productId, request.variantId || null],
-    );
-    const expectedDiscount =
-      request.kind === 'percent'
-        ? Math.round((request.baseAmount * request.value) / 100)
-        : Math.min(request.value, request.baseAmount);
-    const matchingItem = saleItems.rows.find((item) => {
-      const quantity = Number(item.quantity),
-        unitPrice = Number(item.unit_price_rupiah);
-      return (
-        Number.isSafeInteger(quantity) &&
-        quantity === request.quantity &&
-        Number.isSafeInteger(unitPrice) &&
-        unitPrice * quantity === request.baseAmount &&
-        Number(item.discount_rupiah) === expectedDiscount
+    } else if (saleLevelRequest) {
+      const saleEvent = await client.query(
+        `SELECT payload FROM sync_events
+         WHERE outlet_id=$1 AND event_type='sale.upsert' AND payload->>'id'=$2
+         ORDER BY server_cursor DESC LIMIT 1 FOR UPDATE`,
+        [scope, request.saleId],
       );
-    });
-    if (
-      !Number.isSafeInteger(request.quantity) ||
-      request.quantity <= 0 ||
-      !Number.isSafeInteger(request.baseAmount) ||
-      request.baseAmount <= 0 ||
-      (request.kind === 'amount' && request.value > request.baseAmount) ||
-      !matchingItem
-    ) {
-      throw Object.assign(new Error('Jumlah dan nilai dasar permintaan diskon tidak valid.'), {
-        status: 400,
+      const salePayload = saleEvent.rows[0]?.payload;
+      if (
+        !salePayload ||
+        salePayload.discountRequestId !== request.id ||
+        salePayload.discountApprovalStatus !== 'pending' ||
+        Number(sale.rows[0].subtotal_rupiah) !== request.baseAmount ||
+        Number(sale.rows[0].discount_rupiah) !== request.value
+      ) {
+        throw Object.assign(
+          new Error('Permintaan diskon tidak sesuai dengan nilai transaksi yang tersimpan.'),
+          { status: 409 },
+        );
+      }
+    } else {
+      const saleItems = await client.query(
+        `SELECT product_name,quantity::text AS quantity,unit_price_rupiah::text AS unit_price_rupiah,discount_rupiah::text AS discount_rupiah
+       FROM sale_items WHERE sale_id=$1 AND product_id=$2 AND variant_id IS NOT DISTINCT FROM $3::uuid`,
+        [request.saleId, request.productId, request.variantId || null],
+      );
+      const expectedDiscount =
+        request.kind === 'percent'
+          ? Math.round((request.baseAmount * request.value) / 100)
+          : Math.min(request.value, request.baseAmount);
+      matchingItem = saleItems.rows.find((item) => {
+        const quantity = Number(item.quantity),
+          unitPrice = Number(item.unit_price_rupiah);
+        return (
+          Number.isSafeInteger(quantity) &&
+          quantity === request.quantity &&
+          Number.isSafeInteger(unitPrice) &&
+          unitPrice * quantity === request.baseAmount &&
+          Number(item.discount_rupiah) === expectedDiscount
+        );
       });
+      if (
+        !Number.isSafeInteger(request.quantity) ||
+        request.quantity <= 0 ||
+        !Number.isSafeInteger(request.baseAmount) ||
+        request.baseAmount <= 0 ||
+        (request.kind === 'amount' && request.value > request.baseAmount) ||
+        !matchingItem
+      ) {
+        throw Object.assign(new Error('Jumlah dan nilai dasar permintaan diskon tidak valid.'), {
+          status: 400,
+        });
+      }
     }
     const duplicate = await client.query(
       `SELECT event_id FROM sync_events
@@ -93,7 +124,8 @@ export async function applyDiscountEvent({ client, event, scope, actor, deviceId
     const canonical = {
       ...request,
       outletId: scope,
-      productName: matchingItem.product_name,
+      requestedByName: actor.name,
+      ...(saleLevelRequest ? {} : { productName: matchingItem.product_name }),
       approvalStatus: 'pending',
       approvedBy: null,
       approvedAt: null,

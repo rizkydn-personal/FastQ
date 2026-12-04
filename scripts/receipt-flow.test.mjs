@@ -44,7 +44,7 @@ test('transaction details are loaded from the authenticated server and cached lo
 });
 
 test('transaction detail renders untrusted data through textContent', () => {
-  const start = design.indexOf('async function openTransactionDetails(index)');
+  const start = design.indexOf('async function openTransactionDetails(transactionOrIndex)');
   const end = design.indexOf('function openLowStockPreview', start);
   const handler = design.slice(start, end);
   assert.ok(start >= 0 && end > start);

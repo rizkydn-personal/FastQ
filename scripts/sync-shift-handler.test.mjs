@@ -37,6 +37,7 @@ test('shift handler accepts legacy actualCash and persists it as physical cash',
         };
       }
       if (sql.includes('AS total FROM payments')) return { rows: [{ total: '100' }], rowCount: 1 };
+      if (sql.includes('sum(round(')) return { rows: [{ total: '25' }], rowCount: 1 };
       if (sql.includes('AS total') && sql.includes('cash_movements'))
         return { rows: [{ total: '0' }], rowCount: 1 };
       if (sql.includes('INSERT INTO shifts')) {
@@ -85,7 +86,8 @@ test('shift handler accepts legacy actualCash and persists it as physical cash',
     isUuid: (value) => typeof value === 'string' && /^[0-9a-f-]{36}$/i.test(value),
   });
   assert.equal(savedShiftParams[7], 125);
-  assert.equal(savedShiftParams[8], -75);
+  assert.equal(savedShiftParams[6], 225);
+  assert.equal(savedShiftParams[8], -100);
   assert.equal(savedShiftParams[9].shiftName, 'Shift 2');
 });
 

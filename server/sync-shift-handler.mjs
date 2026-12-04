@@ -83,14 +83,24 @@ export async function applyShiftEvent({ client, event, scope, actor, deviceId, i
         `SELECT 1 FROM sync_events sale
              WHERE sale.outlet_id=$1 AND sale.event_type='sale.upsert'
                AND sale.payload->>'shiftId'=$2 AND sale.payload->>'status' IN ('Lunas','Piutang')
-               AND EXISTS (
-                 SELECT 1 FROM jsonb_array_elements(sale.payload->'items') AS item
-                 WHERE (item->'discount'->>'pendingApproval')::boolean IS TRUE
+               AND (
+                 (
+                   sale.payload->>'discountApprovalStatus'='pending'
                    AND NOT EXISTS (
                      SELECT 1 FROM sync_events req
                      WHERE req.outlet_id=$1 AND req.event_type='discount.request'
-                       AND req.payload->>'id' = item->'discount'->>'approvalRequestId'
+                       AND req.payload->>'id'=sale.payload->>'discountRequestId'
                    )
+                 )
+                 OR EXISTS (
+                   SELECT 1 FROM jsonb_array_elements(sale.payload->'items') AS item
+                   WHERE (item->'discount'->>'pendingApproval')::boolean IS TRUE
+                     AND NOT EXISTS (
+                       SELECT 1 FROM sync_events req
+                       WHERE req.outlet_id=$1 AND req.event_type='discount.request'
+                         AND req.payload->>'id' = item->'discount'->>'approvalRequestId'
+                     )
+                 )
                )
              LIMIT 1 FOR UPDATE`,
         [scope, s.id],
@@ -98,7 +108,7 @@ export async function applyShiftEvent({ client, event, scope, actor, deviceId, i
       if (unrequestedDiscount.rowCount)
         throw Object.assign(
           new Error(
-            'Shift tidak dapat ditutup sebelum semua diskon besar tercatat sebagai permintaan persetujuan dan diputuskan.',
+            'Shift tidak dapat ditutup sebelum semua diskon tercatat sebagai permintaan persetujuan dan diputuskan.',
           ),
           { status: 409 },
         );
@@ -110,6 +120,41 @@ export async function applyShiftEvent({ client, event, scope, actor, deviceId, i
                AND sale.outlet_id=$2 AND p.method='Tunai' AND sale.status NOT IN ('Void','Gagal','Menunggu')`,
         [s.id, scope],
       );
+      const unapprovedDiscountCash = await client.query(
+        `SELECT COALESCE(sum(round(
+                 CASE WHEN sale.total_rupiah>0
+                   THEN requested.discount_amount * tender.cash_amount / sale.total_rupiah
+                   WHEN tender.has_cash THEN requested.discount_amount
+                   ELSE 0
+                 END
+               )),0)::text AS total
+           FROM sync_events req
+           JOIN sales sale ON sale.id=(req.payload->>'saleId')::uuid AND sale.outlet_id=req.outlet_id
+           CROSS JOIN LATERAL (
+             SELECT CASE
+               WHEN req.payload->>'scope'='sale' THEN (req.payload->>'value')::numeric
+               WHEN req.payload->>'kind'='percent'
+                 THEN (req.payload->>'baseAmount')::numeric * (req.payload->>'value')::numeric / 100
+               ELSE LEAST((req.payload->>'value')::numeric,(req.payload->>'baseAmount')::numeric)
+             END AS discount_amount
+           ) requested
+           CROSS JOIN LATERAL (
+             SELECT COALESCE(sum(p.amount_rupiah) FILTER (
+                      WHERE p.method='Tunai'
+                        AND COALESCE(NULLIF(p.metadata->>'shiftId',''),sale.shift_id::text)=$2::text
+                    ),0)::numeric AS cash_amount,
+                    COALESCE(bool_or(
+                      p.method='Tunai'
+                      AND COALESCE(NULLIF(p.metadata->>'shiftId',''),sale.shift_id::text)=$2::text
+                    ),FALSE) AS has_cash
+             FROM payments p WHERE p.sale_id=sale.id
+           ) tender
+           WHERE req.outlet_id=$1 AND req.event_type='discount.request'
+             AND req.payload->>'shiftId'=$2
+             AND req.payload->>'approvalStatus' IN ('pending','rejected','cancelled')
+             AND sale.status NOT IN ('Void','Gagal','Menunggu')`,
+        [scope, s.id],
+      );
       const movements = await client.query(
         `SELECT COALESCE(sum(CASE WHEN direction='in' THEN amount_rupiah ELSE -amount_rupiah END),0)::text AS total
              FROM cash_movements WHERE shift_id=$1 AND approval_status='approved'`,
@@ -118,6 +163,7 @@ export async function applyShiftEvent({ client, event, scope, actor, deviceId, i
       expectedCash =
         Number(opening.rows[0]?.opening_cash_rupiah ?? s.openingCash) +
         Number(cashSales.rows[0].total) +
+        Number(unapprovedDiscountCash.rows[0].total) +
         Number(movements.rows[0].total);
       difference = s.physicalCash - expectedCash;
       if (!Number.isSafeInteger(expectedCash) || !Number.isSafeInteger(difference))

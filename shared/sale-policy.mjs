@@ -1,12 +1,5 @@
-import {
-  CASHIER_ITEM_DISCOUNT_MAX_PERCENT,
-  CASHIER_TRANSACTION_DISCOUNT_MAX_PERCENT,
-} from './cart-utils.mjs';
-
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isUuid = (value) => typeof value === 'string' && uuidPattern.test(value);
-
-export { CASHIER_ITEM_DISCOUNT_MAX_PERCENT, CASHIER_TRANSACTION_DISCOUNT_MAX_PERCENT };
 
 export function lineDiscountRupiah(item) {
   const amount = item.price * item.qty;
@@ -61,43 +54,10 @@ export function createRefundRecord({
   };
 }
 
-function itemDiscountExceedsCashierLimit(item) {
-  if (!item.discount) return false;
-  const lineAmount = item.price * item.qty;
-  if (item.discount.kind === 'percent')
-    return item.discount.value > CASHIER_ITEM_DISCOUNT_MAX_PERCENT;
-  if (item.discount.kind === 'amount')
-    return (
-      Math.round(item.discount.value) >
-      Math.round((lineAmount * CASHIER_ITEM_DISCOUNT_MAX_PERCENT) / 100)
-    );
-  return false;
-}
-
-// Mengembalikan pesan pelanggaran bila transaksi kasir melampaui kewenangan
-// diskonnya, atau null bila masih dalam batas. Dipanggil server-side di
-// applySaleEvent untuk transaksi baru dari Kasir; asumsikan payload sudah lolos
-// validateSalePayload.
+// Diskon transaksi Kasir harus selalu memiliki permintaan persetujuan Admin.
 export function cashierDiscountViolation(s) {
-  for (const item of s.items) {
-    if (itemDiscountExceedsCashierLimit(item)) {
-      if (item.discount?.pendingApproval !== true || !isUuid(item.discount.approvalRequestId)) {
-        return 'Diskon item di atas 10% hanya dapat diberikan kasir dengan permintaan persetujuan yang tercatat.';
-      }
-    }
-  }
-  const itemDiscountTotal = Math.min(
-    s.subtotal,
-    Math.round(s.items.reduce((sum, item) => sum + lineDiscountRupiah(item), 0)),
-  );
-  const transactionDiscount = Math.max(0, s.discount - itemDiscountTotal);
-  const transactionBase = Math.max(0, s.subtotal - itemDiscountTotal);
-  if (
-    transactionDiscount >
-    Math.round((transactionBase * CASHIER_TRANSACTION_DISCOUNT_MAX_PERCENT) / 100)
-  ) {
-    return 'Diskon transaksi di atas 10% tidak dapat diberikan kasir; terapkan sebagai diskon item yang dimintakan persetujuan, atau minta Admin.';
-  }
+  if (s.discount > 0 && (s.discountApprovalStatus !== 'pending' || !isUuid(s.discountRequestId)))
+    return 'Semua diskon transaksi Kasir harus tercatat sebagai permintaan persetujuan Admin.';
   return null;
 }
 

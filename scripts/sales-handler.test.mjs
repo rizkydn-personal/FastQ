@@ -4,6 +4,7 @@ import { createSalesHandler } from '../server/sales-handler.mjs';
 
 const outletId = '11111111-1111-4111-8111-111111111111';
 const saleId = '22222222-2222-4222-8222-222222222222';
+const shiftId = '55555555-5555-4555-8555-555555555555';
 const productId = '33333333-3333-4333-8333-333333333333';
 const itemId = '44444444-4444-4444-8444-444444444444';
 
@@ -19,7 +20,8 @@ function fixture(role = 'Kasir') {
             {
               id: saleId,
               outlet_id: outletId,
-              shift_id: null,
+              shift_id: shiftId,
+              shift_name: 'Shift Pagi',
               customer_id: null,
               customer_name: null,
               cashier_name: 'Nadia',
@@ -99,6 +101,8 @@ test('sales history returns transaction item, payment, refund, and discount deta
   assert.equal(f.response.status, 200);
   const sale = f.response.value.sales[0];
   assert.equal(sale.stockConflict, true);
+  assert.equal(sale.number, 'TRX-20261123-22222222');
+  assert.equal(sale.shiftName, 'Shift Pagi');
   assert.equal(sale.itemDiscount, 1000);
   assert.equal(sale.transactionDiscount, 0);
   assert.equal(sale.items[0].cost, 4000);

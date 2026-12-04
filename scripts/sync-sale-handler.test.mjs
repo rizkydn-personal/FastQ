@@ -118,7 +118,7 @@ test('sale handler rejects invalid sale payload before database access', async (
   assert.equal(queries, 0);
 });
 
-test('sale handler rejects a Kasir sale with a large unmarked discount before writing', async () => {
+test('sale handler rejects any Kasir discount without a sale-level approval request', async () => {
   const client = mockClient({ stock: 5 });
   const payload = salePayload({
     discount: 10000,
@@ -136,10 +136,32 @@ test('sale handler rejects a Kasir sale with a large unmarked discount before wr
   });
   await assert.rejects(
     runSale(client, payload),
-    (error) => error.status === 403 && /10%/.test(error.message),
+    (error) => error.status === 403 && /permintaan persetujuan Admin/.test(error.message),
   );
   assert.ok(!client.calls.some((call) => call.sql.includes('INSERT INTO sales')));
   assert.ok(!client.calls.some((call) => call.sql.includes('UPDATE stock_balances')));
+});
+
+test('sale handler accepts a discount above 10% when it has a valid pending request marker', async () => {
+  const client = mockClient({ stock: 5 });
+  const payload = salePayload({
+    discount: 10000,
+    total: 10000,
+    items: [
+      {
+        productId,
+        name: 'Barang uji',
+        qty: 2,
+        price: 10000,
+        discount: { kind: 'percent', value: 50 },
+      },
+    ],
+    discountApprovalStatus: 'pending',
+    discountRequestId: '00000000-0000-4000-8000-000000000099',
+    payments: [{ id: paymentId, method: 'Tunai', amount: 10000 }],
+  });
+  await runSale(client, payload);
+  assert.ok(client.calls.some((call) => call.sql.includes('INSERT INTO sales')));
 });
 
 test('sale handler preserves an offline stock conflict as a negative balance', async () => {

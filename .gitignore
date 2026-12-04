@@ -17,3 +17,6 @@ coverage/
 android/.gradle/
 android/app/src/main/assets/public/
 android/local.properties
+android/keystore.properties
+*.jks
+*.keystore

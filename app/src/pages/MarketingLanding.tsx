@@ -1,6 +1,9 @@
 import './marketing.css';
 import previewImage from '../../../assets/branding/preview.webp';
 
+const androidDownloadUrl =
+  'https://github.com/rnpproject/FastQ/releases/latest/download/app-release.apk';
+
 const features = [
   {
     number: '01',
@@ -80,12 +83,7 @@ export default function MarketingLanding() {
               <a className="secondary-action" href="/dashboard">
                 Dashboard pemilik
               </a>
-              <a
-                className="download-action"
-                href="https://github.com/rizkydn-personal/FastQ/releases"
-                target="_blank"
-                rel="noreferrer"
-              >
+              <a className="download-action" href={androidDownloadUrl}>
                 <i className="ph-fill ph-android-logo" aria-hidden="true" />
                 Download aplikasi Android
                 <i className="ph-bold ph-download-simple" aria-hidden="true" />
@@ -164,11 +162,7 @@ export default function MarketingLanding() {
             </p>
           </div>
           <div className="about-actions">
-            <a
-              href="https://github.com/rizkydn-personal/FastQ/releases"
-              target="_blank"
-              rel="noreferrer"
-            >
+            <a href={androidDownloadUrl}>
               <i className="ph-fill ph-android-logo" aria-hidden="true" />
               Download Android (APK)
               <i className="ph-bold ph-download-simple" aria-hidden="true" />
